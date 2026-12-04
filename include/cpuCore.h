@@ -2,6 +2,8 @@
 #include <memory>
 #include "process.h"
 
+class MemoryManager;
+
 class CPUCore{
 
 private:
@@ -21,6 +23,6 @@ public:
     bool isIdle() const;
     void assign (std::shared_ptr<Process> p); //assign process to core
     std::shared_ptr<Process> release(); //remove process from core
-    void tick(uint64_t delayPerExec);
+    void tick(uint64_t delayPerExec, MemoryManager* mem);
     
-};
+};

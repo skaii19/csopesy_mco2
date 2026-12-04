@@ -1,5 +1,4 @@
 #pragma once
-#pragma once
 #include "config.h"
 #include <memory>
 #include "cpuCore.h"
@@ -12,6 +11,7 @@
 #include <map>
 #include <string>
 #include "processGen.h"
+#include "memoryManager.h"
 
 //a copy of one process's data, so the console can print it without holding the lock
 struct ProcessInfo {
@@ -24,6 +24,9 @@ struct ProcessInfo {
     uint64_t totalLines = 0;
     int coreID = -1;
     bool finished = false;
+    bool terminated = false;        //shut down by memory access violation
+    std::string violationTime;      //HH:MM:SS
+    uint32_t violationAddress = 0;
 };
 
 //everything screen -ls / report-util print
@@ -58,6 +61,7 @@ class Scheduler {
 
         //for scheduler-start / screen -s
         ProcessGenerator generator;
+        std::unique_ptr<MemoryManager> memory;   //only touched while mtx is locked
         bool generating = false;     //protected by mtx (only read/written while locked), so no atomic needed
         uint64_t nextID = 1;         //shared ID counter for every created process
         uint64_t nextAutoNum = 1;    //for auto names p01, p02, ...
@@ -85,10 +89,12 @@ class Scheduler {
         bool isGenerating() const;
 
         //screen -s: makes a random process with this name, nullptr if the name is taken
-        std::shared_ptr<Process> createProcess(const std::string& name, uint64_t mem);
+        //screen -c: pass the parsed instructions and they are used instead of random ones
+        std::shared_ptr<Process> createProcess(const std::string& name, uint64_t mem,
+                                               const std::vector<Instruction>* instructions = nullptr);
 
         //copies of process data taken while locked, safe for the console to read afterwards
         bool getProcessInfo(const std::string& name, ProcessInfo& out) const; //false if no such name
         SystemReport getReport() const;
 
-};
+};

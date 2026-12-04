@@ -2,7 +2,8 @@
 
 constexpr int TICK_MS = 1; //acts like a normal variable unlike define
 
-Scheduler::Scheduler (const Config& con): config(con), generator(con){
+Scheduler::Scheduler (const Config& con): config(con), generator(con),
+    memory(std::make_unique<MemoryManager>(con)){
     //create number of cores stated in config
     for (int i = 0; i < config.numCpu; i++){
         cores.push_back(CPUCore(i));
@@ -35,7 +36,7 @@ void Scheduler::tick(){
 
     //run each core
     for (CPUCore& core : cores){
-        core.tick(config.delayPerExec);
+        core.tick(config.delayPerExec, memory.get());
     }
 
     //store new updated list of sleeping processes
@@ -54,6 +55,7 @@ void Scheduler::tick(){
             }
             else{
                 p->setState(State::FINISHED);
+                memory->release(p->getID());
             }
         }
 
@@ -70,8 +72,9 @@ void Scheduler::tick(){
             continue;     
         }
 
-        if (core.getProcess()->isFinished()){
-            core.release();
+        if (core.getProcess()->isFinished() || core.getProcess()->isTerminated()){
+            std::shared_ptr<Process> p = core.release();
+            memory->release(p->getID());   //free its frames
         }
 
         else if (core.getProcess()->isSleeping()){
@@ -168,7 +171,9 @@ void Scheduler::generateUnlocked(){
         name = "p" + num;
     } while (byName.count(name));
 
-    addUnlocked(generator.generate(name, nextID++));
+    std::shared_ptr<Process> p = generator.generate(name, nextID++);
+    memory->allocate(p->getID(), p->getName(), p->getMemorySize());
+    addUnlocked(p);
 }
 
 void Scheduler::startGenerating(){
@@ -186,14 +191,28 @@ bool Scheduler::isGenerating() const {
     return generating;
 }
 
-std::shared_ptr<Process> Scheduler::createProcess(const std::string& name, std::uint64_t mem){
+std::shared_ptr<Process> Scheduler::createProcess(const std::string& name, std::uint64_t mem,
+                                                  const std::vector<Instruction>* instructions){
     std::lock_guard<std::mutex> lock(mtx);
 
     if (byName.count(name)){ //names must be unique so screen -r knows which one you mean
         return nullptr;
     }
 
-    std::shared_ptr<Process> p = generator.generate(name, nextID++);
+    std::shared_ptr<Process> p;
+
+    if (instructions){       //screen -c
+        p = std::make_shared<Process>(name, nextID++);
+        for (const Instruction& ins : *instructions){
+            p->addInstruction(ins);
+        }
+    }
+    else {                   //screen -s
+        p = generator.generate(name, nextID++, mem);
+    }
+
+    p->setMemory(mem);       //screen -c processes have no size until here (screen -s already has it)
+    memory->allocate(p->getID(), p->getName(), mem);
     addUnlocked(p);
     return p;
 }
@@ -210,6 +229,9 @@ ProcessInfo Scheduler::snapshot(const std::shared_ptr<Process>& p, bool withLogs
     info.totalLines = p->getInsList().size();
     info.coreID = p->getCoreID();
     info.finished = p->isFinished();
+    info.terminated = p->isTerminated();
+    info.violationTime = p->getViolationTime();
+    info.violationAddress = p->getViolationAddress();
     return info;
 }
 
@@ -241,7 +263,7 @@ SystemReport Scheduler::getReport() const {
 
     //finished, in the order they were created
     for (const std::shared_ptr<Process>& p : allProcesses){
-        if (p->isFinished()){
+        if (p->isFinished() || p->isTerminated()){
             r.finished.push_back(snapshot(p, false));
         }
     }

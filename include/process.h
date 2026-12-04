@@ -5,7 +5,9 @@
 #include <map>
 #include "instruction.h"
 
-enum class State{READY, RUNNING, SLEEPING, FINISHED};
+class MemoryManager;
+
+enum class State{READY, RUNNING, SLEEPING, FINISHED, TERMINATED}; //TERMINATED = shut down by memory access violation
 
 class Process{
 
@@ -25,8 +27,11 @@ class Process{
         // mco2
         uint64_t pagesRequired = 0;
         uint64_t memSize = 0;
+        std::string violationTime;      //HH:MM:SS
+        uint32_t violationAddress = 0;
 
         uint16_t resolve(const Operand& op);
+        bool ensureVar(const std::string& varName, MemoryManager* mem); //false if the 32-variable symbol table is full
 
     public:
 
@@ -47,6 +52,8 @@ class Process{
 
         // mco2
         uint64_t getMemorySize() const;
+        std::string getViolationTime() const;
+        uint32_t getViolationAddress() const;
 
         //setters
         void setState(State s);
@@ -57,12 +64,13 @@ class Process{
 
         //others
         void addInstruction(const Instruction& instruction);
-        void executeNext();
+        void executeNext(MemoryManager* mem = nullptr);
         bool isFinished() const;
+        bool isTerminated() const;
         bool isSleeping() const;
         void decrementSleep();
         bool hasInsLeft() const;
         void decrementDelay();
 
 
-};
+};

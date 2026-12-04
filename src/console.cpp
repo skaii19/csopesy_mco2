@@ -6,11 +6,179 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <cctype>
+#include <vector>
 
 //trims spaces, tabs and \r\n from both ends
 static void trim(std::string& s){
     s.erase(0, s.find_first_not_of(" \t\r\n"));
     s.erase(s.find_last_not_of(" \t\r\n") + 1);
+}
+
+//---------- screen -c instruction parsing ----------
+//parseInstruction: one instruction, e.g. "ADD varA varA varB" or PRINT("Result: " + varC)
+//parseInstructionList: semicolon-separated list (; inside quotes doesn't split, empty pieces skipped), 1-50 instructions
+
+static bool isVarName(const std::string& s){
+    if (s.empty() || !(std::isalpha((unsigned char)s[0]) || s[0] == '_')) return false;
+    for (char c : s){
+        if (!(std::isalnum((unsigned char)c) || c == '_')) return false;
+    }
+    return true;
+}
+
+//decimal number -> uint16, clamped to [0, 65535]
+static bool parseValue(const std::string& s, uint16_t& out){
+    if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos) return false;
+    if (s.size() > 18){ out = 65535; return true; }  //too long for stoull, clamp
+    unsigned long long v = std::stoull(s);
+    out = (uint16_t)(v > 65535 ? 65535 : v);
+    return true;
+}
+
+//"0x500" (or "500") -> address
+static bool parseAddress(const std::string& s, uint32_t& out){
+    std::string hex = s;
+    if (hex.size() > 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) hex = hex.substr(2);
+    if (hex.empty() || hex.size() > 8 || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+        return false;
+    out = (uint32_t)std::stoul(hex, nullptr, 16);
+    return true;
+}
+
+//operand is a variable name or a number
+static bool parseOperand(const std::string& s, Operand& op){
+    if (isVarName(s)){
+        op.isVariable = true;
+        op.name = s;
+        return true;
+    }
+    op.isVariable = false;
+    return parseValue(s, op.value);
+}
+
+//PRINT(...) contents: "text", var, or "text" + var
+static bool parsePrint(std::string inside, Instruction& ins, std::string& error){
+    trim(inside);
+    if (inside.empty()){ error = "PRINT needs a message"; return false; }
+
+    std::string varPart;
+
+    if (inside[0] == '"'){
+        size_t close = inside.find('"', 1);
+        if (close == std::string::npos){ error = "PRINT message is missing a closing quote"; return false; }
+        ins.message = inside.substr(1, close - 1);
+
+        std::string rest = inside.substr(close + 1);
+        trim(rest);
+        if (rest.empty()) return true;  //PRINT("text")
+        if (rest[0] != '+'){ error = "PRINT expects + between message and variable"; return false; }
+        varPart = rest.substr(1);
+    }
+    else {
+        varPart = inside;  //PRINT(var)
+    }
+
+    trim(varPart);
+    if (!isVarName(varPart)){ error = "PRINT variable \"" + varPart + "\" is not a valid name"; return false; }
+    ins.operand1.isVariable = true;
+    ins.operand1.name = varPart;
+    return true;
+}
+
+static bool parseInstruction(const std::string& raw, Instruction& ins, std::string& error){
+    std::string text = raw;
+    trim(text);
+    ins = Instruction{};
+
+    //PRINT has parentheses instead of spaces, handle it first
+    if (text.rfind("PRINT", 0) == 0){
+        size_t open = text.find('(');
+        size_t close = text.rfind(')');
+        std::string between = (open == std::string::npos) ? "" : text.substr(5, open - 5);
+        trim(between);
+        if (open == std::string::npos || close == std::string::npos || close < open || !between.empty()){
+            error = "PRINT must be written as PRINT(...)";
+            return false;
+        }
+        ins.type = InstructionType::PRINT;
+        return parsePrint(text.substr(open + 1, close - open - 1), ins, error);
+    }
+
+    std::istringstream words(text);
+    std::vector<std::string> w;
+    std::string word;
+    while (words >> word) w.push_back(word);
+
+    if (w.empty()){ error = "empty instruction"; return false; }
+    const std::string& op = w[0];
+
+    if (op == "DECLARE" && w.size() == 3){
+        ins.type = InstructionType::DECLARE;
+        ins.target = w[1];
+        if (isVarName(w[1]) && parseValue(w[2], ins.value)) return true;
+    }
+    else if ((op == "ADD" || op == "SUBTRACT") && w.size() == 4){
+        ins.type = (op == "ADD") ? InstructionType::ADD : InstructionType::SUBTRACT;
+        ins.target = w[1];
+        if (isVarName(w[1]) && parseOperand(w[2], ins.operand1) && parseOperand(w[3], ins.operand2)) return true;
+    }
+    else if (op == "SLEEP" && w.size() == 2){
+        ins.type = InstructionType::SLEEP;
+        if (parseValue(w[1], ins.value) && ins.value <= 255) return true;  //X is uint8
+    }
+    else if (op == "READ" && w.size() == 3){
+        ins.type = InstructionType::READ;
+        ins.target = w[1];
+        if (isVarName(w[1]) && parseAddress(w[2], ins.address)) return true;
+    }
+    else if (op == "WRITE" && w.size() == 3){
+        ins.type = InstructionType::WRITE;
+        if (parseAddress(w[1], ins.address) && parseOperand(w[2], ins.operand1)) return true;
+    }
+
+    error = "invalid instruction \"" + text + "\"";
+    return false;
+}
+
+static bool parseInstructionList(const std::string& text, std::vector<Instruction>& out, std::string& error){
+    out.clear();
+
+    //split on ; but not inside quotes
+    std::vector<std::string> pieces;
+    std::string current;
+    bool inQuotes = false;
+    for (char c : text){
+        if (c == '"') inQuotes = !inQuotes;
+        if (c == ';' && !inQuotes){
+            pieces.push_back(current);
+            current.clear();
+        }
+        else current += c;
+    }
+    pieces.push_back(current);
+
+    for (std::string& piece : pieces){
+        trim(piece);
+        if (piece.empty()) continue;
+
+        Instruction ins;
+        if (!parseInstruction(piece, ins, error)) return false;
+        out.push_back(ins);
+    }
+
+    if (out.empty() || out.size() > 50){
+        error = "instruction count must be between 1 and 50";
+        return false;
+    }
+    return true;
+}
+
+//memory size for screen -s / screen -c: digits only, power of 2, [64, 65536]
+static bool parseMemSize(const std::string& s, uint64_t& out){
+    if (s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos) return false;
+    out = std::stoull(s);
+    return out >= 64 && out <= 65536 && (out & (out - 1)) == 0;
 }
 
 void Console::printHeader() const {
@@ -40,7 +208,10 @@ void Console::printProcessSmi(const ProcessInfo& info) const {
     }
     std::cout << "\n";
 
-    if (info.finished){
+    if (info.terminated){
+        std::cout << "Shut down: memory access violation at " << info.violationTime << ".\n\n";
+    }
+    else if (info.finished){
         std::cout << "Finished!\n\n";
     }
     else{
@@ -98,14 +269,11 @@ bool Console::screenLoop(const std::string& name){
             return true;
         }
 
+        //inside a screen, process-smi shows this process's info and logs (same as MO1)
         else if (command == "process-smi"){
-            std::cout << buildProcessSmi() << "\n";
-        }
-
-        // mco2 additions
-
-        else if (command == "vmstat"){
-            return;
+            if (scheduler->getProcessInfo(name, info)){
+                printProcessSmi(info);
+            }
         }
 
         else{
@@ -137,7 +305,7 @@ std::string Console::buildReport() const {
     for (const ProcessInfo& p : r.finished){
         out << std::left << std::setw(12) << p.name
             << "(" << p.creationTime << ")   "
-            << std::setw(11) << "Finished"
+            << std::setw(11) << (p.terminated ? "Terminated" : "Finished")
             << p.currentLine << " / " << p.totalLines << "\n";
     }
     out << "--------------------------------------\n";
@@ -201,11 +369,12 @@ void Console::run(){
         }
 
         else if (cmd == "screen" && flag == "-s" && !name.empty() && !memSize.empty()){
-            if (stoi(memSize) < 64 || stoi(memSize) > 65536) {
-                std::cout << "Invalid memory allocation.";
+            uint64_t mem = 0;
+            if (!parseMemSize(memSize, mem)) {
+                std::cout << "Invalid memory allocation.\n";
                 continue;
             }
-            if (scheduler->createProcess(name, stoi(memSize))){
+            if (scheduler->createProcess(name, mem)){
                 if (!screenLoop(name)) break;
             }
             else{
@@ -213,10 +382,64 @@ void Console::run(){
             }
         }
 
+        //screen -c <name> <mem> "<instr; instr; ...>"
+        else if (cmd == "screen" && flag == "-c"){
+            size_t firstQuote = command.find('"');
+            size_t lastQuote = command.rfind('"');
+
+            //the words before the instruction string: screen -c <name> [<mem>]
+            std::istringstream head(command.substr(0, firstQuote));
+            std::vector<std::string> parts;
+            std::string part;
+            while (head >> part) parts.push_back(part);
+
+            if (firstQuote == std::string::npos || lastQuote == firstQuote || parts.size() < 3 || parts.size() > 4){
+                std::cout << "Invalid command. Usage: screen -c <process_name> <process_memory_size> \"<instructions>\"\n";
+                continue;
+            }
+
+            //memory size can be left out (the spec's sample does), then max-mem-per-proc is used
+            uint64_t mem = config.maxMemPerProc;
+            if (parts.size() == 4 && !parseMemSize(parts[3], mem)){
+                std::cout << "Invalid memory allocation.\n";
+                continue;
+            }
+
+            //text between the outer quotes, with \" turned back into "
+            std::string body = command.substr(firstQuote + 1, lastQuote - firstQuote - 1);
+            std::string unescaped;
+            for (size_t i = 0; i < body.size(); i++){
+                if (body[i] == '\\' && i + 1 < body.size() && body[i + 1] == '"') continue;
+                unescaped += body[i];
+            }
+
+            std::vector<Instruction> instructions;
+            std::string parseError;
+            if (!parseInstructionList(unescaped, instructions, parseError)){
+                std::cout << "Invalid command. (" << parseError << ")\n";
+                continue;
+            }
+
+            if (scheduler->createProcess(parts[2], mem, &instructions)){
+                if (!screenLoop(parts[2])) break;
+            }
+            else{
+                std::cout << "Process " << parts[2] << " already exists.\n";
+            }
+        }
+
         else if (cmd == "screen" && flag == "-r" && !name.empty()){
             ProcessInfo info;
             //spec: not found if it doesn't exist OR already finished
-            if (scheduler->getProcessInfo(name, info) && !info.finished){
+            bool found = scheduler->getProcessInfo(name, info);
+
+            if (found && info.terminated){
+                std::ostringstream addr;
+                addr << "0x" << std::uppercase << std::hex << info.violationAddress;
+                std::cout << "Process " << name << " shut down due to memory access violation error that occurred at "
+                          << info.violationTime << ". " << addr.str() << " invalid.\n";
+            }
+            else if (found && !info.finished){
                 if (!screenLoop(name)) break;
             }
             else{

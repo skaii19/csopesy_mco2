@@ -59,9 +59,13 @@ Instruction ProcessGenerator::randomSimple(){
             break;
         case 5:
             ins.type = InstructionType::READ;
+            ins.target = randomVar();
+            ins.address = randBetween(0, currentMem / 2 - 1) * 2;  //even address inside the process's memory
             break;
         case 6:
             ins.type = InstructionType::WRITE;
+            ins.address = randBetween(0, currentMem / 2 - 1) * 2;
+            ins.operand1 = randomOperand();
             break;
     }
     return ins;
@@ -101,8 +105,19 @@ std::vector<Instruction> ProcessGenerator::generateBlock(uint64_t count, int dep
     return block;
 }
 
-std::shared_ptr<Process> ProcessGenerator::generate(const std::string& name, uint64_t id){
+uint64_t ProcessGenerator::randomMemSize(){
+    //pick an exponent, so every option is a power of 2: e.g. min 64 (2^6), max 1024 (2^10) -> 2^6..2^10
+    int lo = 0, hi = 0;
+    while ((1ULL << lo) < config.minMemPerProc) lo++;
+    while ((1ULL << hi) < config.maxMemPerProc) hi++;
+    return 1ULL << randBetween(lo, hi);
+}
+
+std::shared_ptr<Process> ProcessGenerator::generate(const std::string& name, uint64_t id, uint64_t memSize){
     auto p = std::make_shared<Process>(name, id);
+
+    currentMem = memSize ? memSize : randomMemSize();  //READ/WRITE addresses are generated inside this size
+    p->setMemory(currentMem);
 
     uint64_t total = randBetween(config.minIns, config.maxIns);
     for (const Instruction& ins : generateBlock(total, 0)){

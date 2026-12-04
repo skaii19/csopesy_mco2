@@ -34,7 +34,7 @@ std::shared_ptr<Process> CPUCore::release(){
     return temp;
 } 
 
-void CPUCore::tick(uint64_t delayPerExec){
+void CPUCore::tick(uint64_t delayPerExec, MemoryManager* mem){
 
     if (current){
 
@@ -43,7 +43,7 @@ void CPUCore::tick(uint64_t delayPerExec){
         }
 
         else {
-            current->executeNext();
+            current->executeNext(mem); //page faults are handled here, only while the process is on a core
             if (current->getState() == State::RUNNING){
                 current->setDelayLeft(delayPerExec);
             }
@@ -54,4 +54,4 @@ void CPUCore::tick(uint64_t delayPerExec){
 }
 
 uint64_t CPUCore::getTicksUsed() const{ return ticksUsed; }
-    
+    

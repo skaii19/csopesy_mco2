@@ -1,5 +1,6 @@
 #include "process.h"
 #include "utils.h"
+#include "memoryManager.h"
 #include <iostream>
 #include <algorithm>
 
@@ -22,6 +23,8 @@ int Process::getCoreID() const { return coreID; }
 uint64_t Process::getDelayLeft () const { return delay_left; }
 
 uint64_t Process::getMemorySize() const { return memSize; }
+std::string Process::getViolationTime() const { return violationTime; }
+uint32_t Process::getViolationAddress() const { return violationAddress; }
 
 //setters
 void Process::setState(State s){ state = s; }
@@ -33,20 +36,42 @@ void Process::setDelayLeft (uint64_t d) { delay_left = d; }
 //others
 void Process::addInstruction(const Instruction& instruction) { instruction_list.push_back(instruction); }
 bool Process::isFinished() const{ return state == State::FINISHED; }
+bool Process::isTerminated() const{ return state == State::TERMINATED; }
 bool Process::isSleeping() const{ return state == State::SLEEPING; }
 
 //set operand to be given value or retrieve from variable list
 uint16_t Process::resolve(const Operand& op){
 
-    if (op.isVariable)
-        return variables[op.name];
+    if (op.isVariable){
+        auto it = variables.find(op.name);  //find, not [], so an undeclared variable doesn't sneak past the 32-variable limit
+        return it == variables.end() ? 0 : it->second;
+    }
 
     else
         return op.value;
 
 }
 
-void Process::executeNext(){
+//makes sure a variable exists before it is written
+//new variables take a slot in the 64-byte symbol table (max 32); once full, the declaration is ignored
+bool Process::ensureVar(const std::string& varName, MemoryManager* mem){
+    if (mem){
+        mem->touch_symbol_table(ID);  //symbol table page must be resident (page fault if not)
+    }
+
+    if (variables.count(varName)){
+        return true;
+    }
+
+    if (mem && !mem->declare_variable(ID)){
+        return false;
+    }
+
+    variables[varName] = 0;
+    return true;
+}
+
+void Process::executeNext(MemoryManager* mem){
 
     if (current_line >= instruction_list.size()){
         state = State::FINISHED; //for processes with 0 instructions, or just woke up form SLEEPING
@@ -55,42 +80,75 @@ void Process::executeNext(){
 
     const Instruction& ins = instruction_list[current_line];
 
-    switch(ins.type){
+    try {
+        switch(ins.type){
 
-        case InstructionType::PRINT:{
-            std::string line = "(" + getTimeNow() + ") Core:" + std::to_string(coreID) + " \"Hello world from " + name + "!\"";
-            logs.push_back(line);             // push_back works like ArrayList.add
+            case InstructionType::PRINT:{
+                std::string msg;
+                if (ins.message.empty() && !ins.operand1.isVariable){
+                    msg = "Hello world from " + name + "!";  //MO1 default (generated PRINT)
+                }
+                else {
+                    msg = ins.message;
+                    if (ins.operand1.isVariable){
+                        msg += std::to_string(resolve(ins.operand1));
+                    }
+                }
 
-            break;
+                std::string line = "(" + getTimeNow() + ") Core:" + std::to_string(coreID) + " \"" + msg + "\"";
+                logs.push_back(line);             // push_back works like ArrayList.add
+
+                break;
+            }
+
+            case InstructionType::DECLARE:
+                if (ensureVar(ins.target, mem))
+                    variables[ins.target] = ins.value;
+                break;
+
+            case InstructionType::ADD:{
+                uint16_t result = std::clamp(resolve(ins.operand1) + resolve(ins.operand2), 0, 65535);
+                if (ensureVar(ins.target, mem))
+                    variables[ins.target] = result;
+                break;
+            }
+
+            case InstructionType::SUBTRACT:{
+                uint16_t result = std::clamp(resolve(ins.operand1) - resolve(ins.operand2), 0, 65535);
+                if (ensureVar(ins.target, mem))
+                    variables[ins.target] = result;
+                break;
+            }
+
+            case InstructionType::SLEEP:{
+                sleep_ticks = ins.value;
+
+                if (ins.value)  //only changes state if sleep ticks value is above 0
+                    state = State::SLEEPING;
+                break;
+            }
+
+            case InstructionType::READ:{
+                uint16_t value = mem ? mem->read(ID, ins.address) : 0;
+                if (ensureVar(ins.target, mem))
+                    variables[ins.target] = value;
+                break;
+            }
+
+            case InstructionType::WRITE:
+                if (mem)
+                    mem->write(ID, ins.address, resolve(ins.operand1));
+                break;
+
+            case InstructionType::NONE: break;
         }
-
-        case InstructionType::DECLARE:
-            variables[ins.target] = ins.value;
-            break;
-
-        case InstructionType::ADD:
-            variables[ins.target] = std::clamp(resolve(ins.operand1) + resolve(ins.operand2), 0, 65535);
-            break;
-
-        case InstructionType::SUBTRACT:
-            variables[ins.target] = std::clamp(resolve(ins.operand1) - resolve(ins.operand2), 0, 65535);
-            break;
-
-        case InstructionType::SLEEP:{
-            sleep_ticks = ins.value;
-
-            if (ins.value)  //only changes state if sleep ticks value is above 0
-                state = State::SLEEPING;
-            break;
-        }
-
-        case InstructionType::READ:
-            break;
-
-        case InstructionType::WRITE:
-            break;
-
-        case InstructionType::NONE: break;
+    }
+    catch (const AccessViolation& e){
+        //spec: invalid address shuts the process down
+        state = State::TERMINATED;
+        violationTime = getClockTime();
+        violationAddress = e.address();
+        return;
     }
 
     //next instruction

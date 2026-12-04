@@ -14,29 +14,28 @@ constexpr std::size_t MAX_VARIABLE_COUNT = 32;
 
 }
 
-namespace multitasking_os::memory {
-
 AccessViolation::AccessViolation(std::uint32_t addr) : std::runtime_error("invalid memory address"), address_(addr) {}
 
 std::uint32_t AccessViolation::address() const noexcept {
   return address_;
 }
 
-MemoryManager::MemoryManager(const config::Config& config, std::string backing_store)
-    : config_(config),
+MemoryManager::MemoryManager(const Config& cfg, std::string backing_store)
+    : config(cfg),
       backing_store_(std::move(backing_store)),
-      frames_(config.max_overall_mem / config.mem_per_frame) {
+      frames_(config.maxOverallMem / config.memPerFrame) {
   std::ofstream clear(backing_store_, std::ios::trunc);
 
   clear << "# CSOPESY demand-paging backing store (FIFO)\n";
 }
 
 void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t size) {
-  if (size < config_.min_mem_per_proc || size > config_.max_mem_per_proc || (size & (size - 1)) != 0) {
+  //screen -s / screen -c only need [64, 65536] and a power of 2; min/max-mem-per-proc is for scheduler-start
+  if (size < 64 || size > 65536 || (size & (size - 1)) != 0) {
     throw std::invalid_argument("invalid memory allocation");
   }
 
-  if (processes_.contains(id)) {
+  if (processes_.count(id) > 0) {
     throw std::logic_error("process memory already allocated");
   }
 
@@ -45,9 +44,9 @@ void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t s
   process.process_name = std::move(name);
   process.size = size;
 
-  const std::size_t page_count = (size + config_.mem_per_frame - 1) / config_.mem_per_frame;
+  const std::size_t page_count = (size + config.memPerFrame - 1) / config.memPerFrame;
 
-  process.pages.assign(page_count, std::vector<std::uint8_t>(config_.mem_per_frame, 0));
+  process.pages.assign(page_count, std::vector<std::uint8_t>(config.memPerFrame, 0));
   process.resident.assign(page_count, false);
   process.swapped.assign(page_count, false);
 
@@ -86,15 +85,15 @@ std::uint16_t MemoryManager::read(std::uint64_t id, std::uint32_t addr) {
     throw AccessViolation(addr);
   }
 
-  const std::size_t page = addr / config_.mem_per_frame;
-  const std::size_t offset = addr % config_.mem_per_frame;
+  const std::size_t page = addr / config.memPerFrame;
+  const std::size_t offset = addr % config.memPerFrame;
 
   ensure_resident(process, page);
 
   const std::uint16_t lo = process.pages[page][offset];
   std::uint8_t high_byte{};
 
-  if (offset + 1 < config_.mem_per_frame) {
+  if (offset + 1 < config.memPerFrame) {
     high_byte = process.pages[page][offset + 1];
   } else {
     ensure_resident(process, page + 1);
@@ -112,14 +111,14 @@ void MemoryManager::write(std::uint64_t id, std::uint32_t addr, std::uint16_t va
     throw AccessViolation(addr);
   }
 
-  const std::size_t page = addr / config_.mem_per_frame;
-  const std::size_t offset = addr % config_.mem_per_frame;
+  const std::size_t page = addr / config.memPerFrame;
+  const std::size_t offset = addr % config.memPerFrame;
 
   ensure_resident(process, page);
 
   process.pages[page][offset] = static_cast<std::uint8_t>(val & 0xff);
 
-  if (offset + 1 < config_.mem_per_frame) {
+  if (offset + 1 < config.memPerFrame) {
     process.pages[page][offset + 1] = static_cast<std::uint8_t>(val >> 8);
   } else {
     ensure_resident(process, page + 1);
@@ -129,7 +128,7 @@ void MemoryManager::write(std::uint64_t id, std::uint32_t addr, std::uint16_t va
 }
 
 bool MemoryManager::contains(std::uint64_t id) const {
-  return processes_.contains(id);
+  return (processes_.count(id) > 0);
 }
 
 std::uint32_t MemoryManager::allocation_size(std::uint64_t id) const {
@@ -151,7 +150,7 @@ bool MemoryManager::declare_variable(std::uint64_t id) {
 
   ensure_resident(process, 0);
 
-  if (process.variable_count > MAX_VARIABLE_COUNT) {
+  if (process.variable_count >= MAX_VARIABLE_COUNT) {
     return false;
   }
 
@@ -164,8 +163,8 @@ Statistics MemoryManager::statistics() const {
   const auto used_frames = static_cast<std::size_t>(
     std::count_if(frames_.begin(), frames_.end(), [](const Frame& f) { return f.process_id.has_value(); }));
 
-  const std::uint64_t total = config_.max_overall_mem;
-  const std::uint64_t used = used_frames * config_.mem_per_frame;
+  const std::uint64_t total = config.maxOverallMem;
+  const std::uint64_t used = used_frames * config.memPerFrame;
 
   return {total, used, total - used, paged_in_, paged_out_, used_frames, frames_.size()};
 }
@@ -308,7 +307,7 @@ void MemoryManager::restore_page(ProcessMemory& process, std::size_t page) const
     }
   }
 
-  if (latest_data.size() != config_.mem_per_frame * 2) {
+  if (latest_data.size() != config.memPerFrame * 2) {
     throw std::runtime_error("backing-store page is missing or corrupted");
   }
 
@@ -350,4 +349,3 @@ const ProcessMemory& MemoryManager::get_process(std::uint64_t id) const {
   return entry->second;
 }
 
-}  // namespace multitasking_os::memory

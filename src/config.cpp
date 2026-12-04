@@ -107,36 +107,21 @@ bool Config::load(const std::string& path, std::string& error){
 
             // mco2 additions
 
-            else if (key=="maxOverallMem"){
-                if (!isPosi(value)) {
-                    error += "Invalid value for " + key + "\n";
-                    isValid = false;
-                    continue;
-                }
-            }
+            else if (key == "max-overall-mem" || key == "min-mem-per-proc" ||
+                     key == "max-mem-per-proc" || key == "mem-per-frame"){
 
-            else if (key=="memPerFrame"){
                 if (!isPosi(value)) {
                     error += "Invalid value for " + key + "\n";
                     isValid = false;
                     continue;
                 }
-            }
 
-            else if (key=="minMemPerProc"){
-                if (!isPosi(value)) {
-                    error += "Invalid value for " + key + "\n";
-                    isValid = false;
-                    continue;
-                }
-            }
+                uint64_t num = std::stoull(value);
 
-            else if (key=="maxMemPerProc"){
-                if (!isPosi(value)) {
-                    error += "Invalid value for " + key + "\n";
-                    isValid = false;
-                    continue;
-                }
+                if (key == "max-overall-mem")       maxOverallMem = num;
+                else if (key == "mem-per-frame")    memPerFrame = num;
+                else if (key == "min-mem-per-proc") minMemPerProc = num;
+                else                                maxMemPerProc = num;
             }
 
         } catch (const std::exception&){
@@ -200,27 +185,26 @@ bool Config::load(const std::string& path, std::string& error){
 
         // mco2 additions
 
-        // max memory available (bytes)
-        if (maxOverallMem > 65536 || maxOverallMem < 64) {
-            error += "Memory must be within range.\n";
+        //all memory values: [64, 65536] and a power of 2
+        auto checkMem = [&](const std::string& key, uint64_t v){
+            if (v < 64 || v > 65536 || (v & (v - 1)) != 0) {
+                error += key + " must be a power of 2 between 64 and 65536 (inclusive) or key is missing\n";
+                isValid = false;
+            }
+        };
+
+        checkMem("max-overall-mem", maxOverallMem);
+        checkMem("mem-per-frame", memPerFrame);
+        checkMem("min-mem-per-proc", minMemPerProc);
+        checkMem("max-mem-per-proc", maxMemPerProc);
+
+        if (minMemPerProc > maxMemPerProc){
+            error += "min-mem-per-proc must be less than or equal to max-mem-per-proc\n";
             isValid = false;
         }
 
-        // size of memory per frame (bytes)
-        if (memPerFrame > 65536 || memPerFrame < 64) {
-            error += "Memory must be within range.\n";
-            isValid = false;
-        }
-
-        // minimum memory to be allocated
-        if (minMemPerProc > 65536 || minMemPerProc < 64) {
-            error += "Memory must be within range.\n";
-            isValid = false;
-        }
-
-        // max memory to be allocated
-        if (maxMemPerProc > 65536 || maxMemPerProc < 64) {
-            error += "Memory must be within range.\n";
+        if (memPerFrame > maxOverallMem){
+            error += "mem-per-frame must be less than or equal to max-overall-mem\n";
             isValid = false;
         }
 
@@ -228,4 +212,4 @@ bool Config::load(const std::string& path, std::string& error){
 
     return isValid;
 
-}
+}

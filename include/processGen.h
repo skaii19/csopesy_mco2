@@ -11,6 +11,9 @@ class ProcessGenerator {
     private:
         Config config;
         std::mt19937_64 rng; //random number generator, like java.util.Random
+        uint64_t currentMem = 64;  //memory size of the process being generated, so READ/WRITE addresses fit it
+
+        uint64_t randomMemSize();  //power of 2 between min-mem-per-proc and max-mem-per-proc
 
         uint64_t randBetween(uint64_t lo, uint64_t hi); //inclusive on both ends
         std::string randomVar();
@@ -26,5 +29,6 @@ class ProcessGenerator {
         explicit ProcessGenerator(const Config& con);  //random seed, different every run
 
         //makes a process with a random instruction list, length between min-ins and max-ins (after FOR expansion)
-        std::shared_ptr<Process> generate(const std::string& name, uint64_t id);
+        //memSize: the process's memory size (screen -s); 0 = random between min/max-mem-per-proc (scheduler-start)
+        std::shared_ptr<Process> generate(const std::string& name, uint64_t id, uint64_t memSize = 0);
 };

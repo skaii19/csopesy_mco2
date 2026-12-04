@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_map>
 #include "config.h"
+#include <vector>
 
 struct ProcessMemory {
     std::uint64_t process_id{};
