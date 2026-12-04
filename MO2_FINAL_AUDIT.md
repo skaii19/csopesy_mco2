@@ -105,7 +105,7 @@ Status key: **PASS** tested and passed; **FAIL** tested and failed; **PARTIAL** 
 | B-2 paging slows down over time | 4 frames, `scheduler-start`, 55 s, measured with `vmstat` | 9,982 to 10,306 page-outs per 5 s, flat (originally 3,288 falling to 1,306) | **Fixed** |
 | B-3 crash when the backing store is deleted | delete, overwrite and append mid-run | no crash, file repaired | **Fixed** |
 | B-4 `delays-per-exec` rejected | config with the spec spelling | accepted, and the value is used (17 ticks) | **Fixed** |
-| B-5 `screen -s <name>` without size | `screen -s nosize` | "Unrecognized command." | **Open** (low) |
+| B-5 `screen -s <name>` without size | `screen -s nosize` | "Unrecognized command." | **Closed by group decision**: MO2 requires the size, so the MO1 form is not supported |
 | B-6 PRINT with more than one `+` | `PRINT("a" + x + "b")` | "Invalid command" | **Not a requirement**: MO1 p. 2 says the msg "can print 1 variable" |
 
 ## 4. New findings from this audit
@@ -199,7 +199,6 @@ Two first-run failures were bugs in the test, not the program, and were fixed in
 3. `config.txt` saved with a UTF-8 BOM fails `initialize` (pre-existing from MO1); `"RR"` in uppercase is rejected.
 4. INS-5 partial: variable values are not stored in the symbol table bytes.
 5. `screen -c` does not accept FOR or the MO1 parenthesized syntax.
-6. B-5 (low severity).
 
 ## 7. Unverified requirements
 
@@ -221,7 +220,7 @@ Manual checks for you:
 5. Prepare the PPT (sections listed in DEL-4).
 6. Decide on R-1. The MO1 sample config is the worst case: run it with `scheduler-start` on the quiz laptop and watch Task Manager memory to see how long it lasts.
 6a. When editing `config.txt` during the quiz, save it as plain UTF-8 (no BOM) or ANSI, and keep `rr` / `fcfs` lowercase.
-7. Decide on A-1, A-5, A-7, A-10, A-11, A-12; optionally fix B-5.
+7. Decide on A-1, A-5, A-7, A-10, A-11, A-12.
 9. Commit the ADD/SUBTRACT auto-declare fix (`src/process.cpp`) after `mingw32-make`.
 8. Update the stale "not committed" lines in `MO2_PROGRESS.md` and the header date.
 

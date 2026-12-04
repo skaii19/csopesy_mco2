@@ -73,7 +73,7 @@ MO1 rule restored (not committed): ADD/SUBTRACT automatically declare var1, var2
 | B-2 | Fixed (258be6e) | Paging slowed down the longer the program ran. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fixed: fixed-length slot lines, written and read in place with `seekp`/`seekg`, free slots reused. Each page-in/out touches one line. |
 | B-3 | Fixed (258be6e) | Program aborted if the backing store was deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed: page-in checks the slot (PID, page, valid hex) and falls back to the in-memory copy if it is unreadable; every 100 ms the file is recreated if its size or header is wrong. |
 | B-4 | Fixed (9898a84) | `delays-per-exec` (spec spelling) was not accepted. | Config with `delays-per-exec 0`: initialize fails. | Fixed: `config.cpp` accepts both keys; error messages use the spec spelling. |
-| B-5 | Low | `screen -s <name>` with no size prints `Unrecognized command.` | | Could print a usage or `Invalid memory allocation.` |
+| B-5 | Closed (group decision) | `screen -s <name>` with no size prints `Unrecognized command.` We follow the MO2 syntax, where the size is required, so this is not a supported command. | | Could print a usage or `Invalid memory allocation.` |
 | B-6 | Low | PRINT supports only one `+` (`"a" + x + "b"` is rejected). | | Extend `parsePrint` if needed. |
 
 ## 4. Test log

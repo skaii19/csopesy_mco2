@@ -425,8 +425,9 @@ void Console::run(){
                 continue;
             }
 
-            //memory size can be left out (the spec's sample does), then max-mem-per-proc is used
-            uint64_t mem = config.maxMemPerProc;
+            //memory size can be left out (the spec's samples do): then the largest allowed size is used,
+            //so any address the instructions use (e.g. 0x500 in the spec's faulty_process) is valid
+            uint64_t mem = 65536;
             if (parts.size() == 4 && !parseMemSize(parts[3], mem)){
                 std::cout << "Invalid memory allocation.\n";
                 continue;
