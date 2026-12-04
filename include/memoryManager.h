@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -18,6 +20,7 @@ struct ProcessMemory {
     std::vector<std::vector<std::uint8_t>> pages;
     std::vector<bool> resident;
     std::vector<bool> swapped;
+    std::vector<long long> slot;        //line in the backing-store file holding each swapped-out page, -1 if none
     std::size_t variable_count{};
 };
 
@@ -74,6 +77,10 @@ class MemoryManager {
 
         [[nodiscard]] std::string report() const;
 
+        //called every tick; every 100 ms it pushes buffered writes to csopesy-backing-store.txt,
+        //or recreates the file if someone deleted or truncated it
+        void flush_backing_store();
+
     private:
         Config config;
 
@@ -85,13 +92,26 @@ class MemoryManager {
         std::uint64_t paged_in_{};
         std::uint64_t paged_out_{};
 
+        //backing store file: a header line, then fixed-length slot lines, one per swapped-out page
+        std::fstream store_;                    //kept open for the whole run
+        std::size_t header_len_{};              //bytes before slot 0
+        std::size_t line_len_{};                //every slot line is exactly this long, so slot n is at header_len_ + n * line_len_
+        std::size_t slot_count_{};              //slots in the file, used and free
+        std::vector<std::size_t> free_slots_;   //slots that can be reused
+        std::chrono::steady_clock::time_point last_flush_{};
+
         void ensure_resident(ProcessMemory& process, std::size_t page);
 
         void evict_frame(std::size_t frame_index);
 
-        void persist_page(const ProcessMemory& process_mem, std::size_t page) const;
+        void open_backing_store();                                              //(re)creates the file with every used slot
+        std::size_t take_slot();
+        void free_slot(std::size_t slot);
+        void write_slot(std::size_t slot, const ProcessMemory* process, std::size_t page);  //nullptr = mark free
+        bool read_slot(std::size_t slot, const ProcessMemory& process, std::size_t page,
+                       std::vector<std::uint8_t>& out);                                   //false if missing or corrupt
 
-        void restore_page(ProcessMemory& process, std::size_t page) const;
+        void restore_page(ProcessMemory& process, std::size_t page);
 
         [[nodiscard]] ProcessMemory& get_process(std::uint64_t process_id);
 

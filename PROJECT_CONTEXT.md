@@ -56,8 +56,41 @@ Output files: `csopesy-log.txt` (`report-util`), `csopesy-backing-store.txt` (ba
 - Each process has a virtual address space `[0, size)`, split into pages of `mem-per-frame` bytes. Page data is stored per process (`ProcessMemory::pages`); a frame records which process and page occupy it.
 - Page 0 holds the 64-byte symbol table. The 32-variable limit is enforced by `declare_variable`. Variable values themselves are kept in `Process::variables`.
 - A READ or WRITE first checks bounds (violation if the 2 bytes do not fit), then makes each needed page resident: a free frame if any, else the oldest frame in the FIFO is evicted.
-- Eviction appends a line `PID <id> PROCESS <name> PAGE <n> DATA <hex bytes>` to the backing store. Page-in reads the newest line for that page.
+- Page-out writes the page to the backing store file; page-in reads it back from there. See "Backing store" below.
 - uint16 values are stored little-endian.
+
+## Backing store
+
+The backing store is the file `csopesy-backing-store.txt` (spec p. 2 and 4: pages are evicted to it and brought back from it, by writing and reading the file). The program keeps it open for the whole run.
+
+**Layout.** One header line, then fixed-length lines called slots. Each used slot holds one swapped-out page:
+
+```
+# CSOPESY backing store: one fixed-length line per swapped-out page (FIFO replacement). FREE = unused slot.
+PID 1          PAGE 0     PROCESS Z                DATA 00000000000000000000000000000000921000...
+PID 1          PAGE 1     PROCESS Z                DATA 00000000000000000000000000000000931000...
+FREE
+```
+
+- The fields are padded to fixed widths, so the DATA starts at character 56 of every line. DATA is 2 hex digits per byte of the page, in address order. A uint16 is little-endian: 4242 (0x1092) appears as `9210`.
+- Every line is exactly `56 + 2 × mem-per-frame + 1` bytes long (185 for 64-byte frames). So slot *n* always starts at byte `header length + n × line length`, and the program can jump straight to it with `seekp` or `seekg` instead of searching the file.
+- A `FREE` line is an empty slot, reused by the next page-out. The file grows only when more pages are swapped out at once than ever before.
+- The file is opened in binary mode so `\n` stays one byte on Windows. Otherwise the line length, and every slot position, would be off.
+
+**Page-out** (`evict_frame`): FIFO picks the victim frame. Its page gets a slot (`take_slot`: a free one, or a new one at the end), its bytes are written there (`write_slot`), and the page is marked swapped out. The frame is now free.
+
+**Page-in** (`restore_page`, on a page fault): the page's slot is read from the file (`read_slot`). The program checks that the line still says this PID and page and that the DATA is valid hex, then copies the bytes into the page. The slot is then marked `FREE`. A page that was never swapped out (first touch) starts as all zeros.
+
+**Process ends** (`release`): its slots are marked `FREE`.
+
+**Keeping the file correct while people look at it** (`flush_backing_store`, called from `Scheduler::tick`, works every 100 ms):
+- It flushes buffered writes, so anyone opening the file sees the current slots.
+- If the file was deleted, or its size or header is wrong because someone truncated it or wrote over it, it is recreated with every current slot.
+- An edit that keeps the layout is respected. If someone changes the DATA of a swapped-out page, the process reads the edited value when that page comes back in.
+
+**Backup copy.** `ProcessMemory::pages` also keeps each page's bytes. It is used only when a slot cannot be read (the file was deleted or damaged between two checks), and to recreate the file. In normal operation every page-in reads from the file.
+
+**Cost.** Each page-out and page-in touches one line, so the cost is the same whether the file has 10 lines or 50,000. Measured: about 10,000 page-outs per 5 s, steady for 60 s, with 51,000 swapped-out pages (9 MB).
 
 ## Conventions
 

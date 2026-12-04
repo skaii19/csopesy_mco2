@@ -1,6 +1,9 @@
 #include "memoryManager.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <ios>
@@ -11,6 +14,16 @@
 namespace {
 
 constexpr std::size_t MAX_VARIABLE_COUNT = 32;
+
+constexpr const char* BACKING_STORE_HEADER =
+    "# CSOPESY backing store: one fixed-length line per swapped-out page (FIFO replacement). FREE = unused slot.\n";
+
+int hex_value(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
 
 }
 
@@ -24,9 +37,11 @@ MemoryManager::MemoryManager(const Config& cfg, std::string backing_store)
     : config(cfg),
       backing_store_(std::move(backing_store)),
       frames_(config.maxOverallMem / config.memPerFrame) {
-  std::ofstream clear(backing_store_, std::ios::trunc);
+  //"PID <10> PAGE <5> PROCESS <16> DATA " is 56 characters, then 2 hex digits per byte, then '\n'
+  line_len_ = 56 + config.memPerFrame * 2 + 1;
+  header_len_ = std::string(BACKING_STORE_HEADER).size();
 
-  clear << "# CSOPESY demand-paging backing store (FIFO)\n";
+  open_backing_store();
 }
 
 void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t size) {
@@ -49,6 +64,7 @@ void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t s
   process.pages.assign(page_count, std::vector<std::uint8_t>(config.memPerFrame, 0));
   process.resident.assign(page_count, false);
   process.swapped.assign(page_count, false);
+  process.slot.assign(page_count, -1);
 
   processes_.emplace(id, std::move(process));
 }
@@ -58,6 +74,13 @@ void MemoryManager::release(std::uint64_t id) {
 
   if (process == processes_.end()) {
     return;
+  }
+
+  //its swapped-out pages leave the backing store
+  for (long long slot : process->second.slot) {
+    if (slot >= 0) {
+      free_slot(static_cast<std::size_t>(slot));
+    }
   }
 
   for (std::size_t i = 0; i < frames_.size(); ++i) {
@@ -250,12 +273,15 @@ void MemoryManager::evict_frame(std::size_t index) {
   if (auto entry = processes_.find(*frame.process_id); entry != processes_.end()) {
     ProcessMemory& process = entry->second;
 
-    persist_page(process, frame.page);
+    //page-out: write the page into a slot of the backing-store file
+    //(process.pages keeps a copy too, used only if the file is deleted or corrupted)
+    const std::size_t slot = take_slot();
+
+    process.slot[frame.page] = static_cast<long long>(slot);
+    write_slot(slot, &process, frame.page);
 
     process.resident[frame.page] = false;
     process.swapped[frame.page] = true;
-
-    std::fill(process.pages[frame.page].begin(), process.pages[frame.page].end(), std::uint8_t{0});
 
     ++paged_out_;
   }
@@ -263,70 +289,154 @@ void MemoryManager::evict_frame(std::size_t index) {
   frame.process_id.reset();
 }
 
-void MemoryManager::persist_page(const ProcessMemory& process, std::size_t page) const {
-  std::ofstream out(backing_store_, std::ios::app);
-
-  if (!out) {
-    return;
+//page-in: read the page back from its slot in the backing-store file, then free the slot
+void MemoryManager::restore_page(ProcessMemory& process, std::size_t page) {
+  if (!process.swapped[page]) {
+    return;  //never swapped out: first touch, the page is still all zeros
   }
 
-  out << "PID " << process.process_id << " PROCESS " << process.process_name << " PAGE " << page << " DATA ";
+  const auto slot = static_cast<std::size_t>(process.slot[page]);
+  std::vector<std::uint8_t> bytes;
 
-  for (std::uint8_t byte : process.pages[page]) {
-    out << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(byte);
+  if (read_slot(slot, process, page, bytes)) {
+    process.pages[page] = std::move(bytes);
   }
+  //else: the file was deleted or edited into something unreadable, so keep the copy in process.pages
 
-  out << std::dec << '\n';
+  free_slot(slot);
+
+  process.slot[page] = -1;
+  process.swapped[page] = false;
 }
 
-void MemoryManager::restore_page(ProcessMemory& process, std::size_t page) const {
-  if (!process.swapped[page]) {
+void MemoryManager::flush_backing_store() {
+  const auto now = std::chrono::steady_clock::now();
+
+  if (now - last_flush_ < std::chrono::milliseconds(100)) {
     return;
   }
 
-  std::ifstream in(backing_store_);
+  last_flush_ = now;
 
-  if (!in) {
-    throw std::runtime_error("unable to read backing store");
+  store_.clear();
+  store_.flush();  //so anyone opening the file sees the latest slots
+
+  //deleted, truncated or overwritten while running (wrong size or header): recreate it from the copies in memory
+  //an edit to slot data that keeps the layout is left alone, and page-in reads the edited bytes
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(backing_store_, ec);
+
+  std::string header(header_len_, '\0');
+  store_.seekg(0);
+  store_.read(&header[0], static_cast<std::streamsize>(header_len_));
+
+  if (ec || size != header_len_ + slot_count_ * line_len_ || header != BACKING_STORE_HEADER) {
+    open_backing_store();
+  }
+}
+
+void MemoryManager::open_backing_store() {
+  store_.close();
+  store_.clear();
+
+  //binary: '\n' stays one byte on Windows, so every line has the same length and slot offsets are exact
+  store_.open(backing_store_, std::ios::in | std::ios::out | std::ios::trunc | std::ios::binary);
+
+  store_ << BACKING_STORE_HEADER;
+
+  for (std::size_t slot = 0; slot < slot_count_; ++slot) {
+    write_slot(slot, nullptr, 0);
   }
 
-  std::string line;
-  std::string latest_data;
+  for (const auto& entry : processes_) {
+    const ProcessMemory& process = entry.second;
 
-  while (std::getline(in, line)) {
-    std::istringstream row(line);
-
-    std::string pid_label, name_label, page_label, data_label, process_name, data;
-    std::uint64_t pid{};
-    std::size_t page_num{};
-
-    if (row >> pid_label >> pid >> name_label >> process_name >> page_label >> page_num >> data_label >> data) {
-      if (pid == process.process_id && page_num == page) {
-        latest_data = std::move(data);
+    for (std::size_t page = 0; page < process.slot.size(); ++page) {
+      if (process.slot[page] >= 0) {
+        write_slot(static_cast<std::size_t>(process.slot[page]), &process, page);
       }
     }
   }
 
-  if (latest_data.size() != config.memPerFrame * 2) {
-    throw std::runtime_error("backing-store page is missing or corrupted");
+  store_.flush();
+}
+
+std::size_t MemoryManager::take_slot() {
+  if (!free_slots_.empty()) {
+    const std::size_t slot = free_slots_.back();
+    free_slots_.pop_back();
+    return slot;
   }
 
-  for (std::size_t i = 0; i < process.pages[page].size(); ++i) {
-    unsigned val{};
+  return slot_count_++;  //no free slot: append a new line at the end of the file
+}
 
-    const std::string byte = latest_data.substr(i * 2, 2);
-    std::istringstream parser(byte);
+void MemoryManager::free_slot(std::size_t slot) {
+  write_slot(slot, nullptr, 0);
+  free_slots_.push_back(slot);
+}
 
-    parser >> std::hex >> val;
+//one slot line: "PID 12         PAGE 3     PROCESS p01              DATA 0a00...\n", always line_len_ long
+void MemoryManager::write_slot(std::size_t slot, const ProcessMemory* process, std::size_t page) {
+  static const char HEX[] = "0123456789abcdef";
 
-    if (!parser) {
-      throw std::runtime_error("backing-store page is corrupted");
+  std::string line;
+
+  if (process) {
+    char prefix[64];
+    std::snprintf(prefix, sizeof(prefix), "PID %-10llu PAGE %-5llu PROCESS %-16.16s DATA ",
+                  static_cast<unsigned long long>(process->process_id), static_cast<unsigned long long>(page),
+                  process->process_name.c_str());
+    line = prefix;
+
+    for (std::uint8_t byte : process->pages[page]) {
+      line += HEX[byte >> 4];
+      line += HEX[byte & 0xf];
+    }
+  } else {
+    line = "FREE";
+  }
+
+  line.resize(line_len_ - 1, ' ');
+  line += '\n';
+
+  store_.clear();
+  store_.seekp(static_cast<std::streamoff>(header_len_ + slot * line_len_));
+  store_.write(line.data(), static_cast<std::streamsize>(line.size()));
+}
+
+bool MemoryManager::read_slot(std::size_t slot, const ProcessMemory& process, std::size_t page,
+                              std::vector<std::uint8_t>& out) {
+  std::string line(line_len_, '\0');
+
+  store_.clear();
+  store_.seekg(static_cast<std::streamoff>(header_len_ + slot * line_len_));
+  store_.read(&line[0], static_cast<std::streamsize>(line_len_));
+
+  if (store_.gcount() != static_cast<std::streamsize>(line_len_) || line.compare(0, 4, "PID ") != 0) {
+    return false;
+  }
+
+  //the slot must still belong to this process and page
+  if (std::strtoull(line.c_str() + 4, nullptr, 10) != process.process_id ||
+      std::strtoull(line.c_str() + 20, nullptr, 10) != page) {
+    return false;
+  }
+
+  out.assign(config.memPerFrame, 0);
+
+  for (std::size_t i = 0; i < config.memPerFrame; ++i) {
+    const int hi = hex_value(line[56 + i * 2]);
+    const int lo = hex_value(line[56 + i * 2 + 1]);
+
+    if (hi < 0 || lo < 0) {
+      return false;
     }
 
-    process.pages[page][i] = static_cast<std::uint8_t>(val);
+    out[i] = static_cast<std::uint8_t>(hi * 16 + lo);
   }
 
-  process.swapped[page] = false;
+  return true;
 }
 
 ProcessMemory& MemoryManager::get_process(std::uint64_t id) {

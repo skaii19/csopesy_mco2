@@ -1,6 +1,6 @@
 # MO2 Progress
 
-Last updated: 2026-12-05. Requirement IDs refer to `MO2_REQUIREMENTS.md`.
+Last updated: 2026-12-05 (after B-2/B-3 fix).
 
 ## 1. Requirement status
 
@@ -23,7 +23,7 @@ Last updated: 2026-12-05. Requirement IDs refer to `MO2_REQUIREMENTS.md`.
 | INS-8 | Done | Generated addresses are even and always in range (decision A-10). |
 | INS-9 | Done | Verified, prints `Result: 15`. |
 | MEM-1 to MEM-3 | Done | FIFO replacement. Verified under heavy paging. |
-| MEM-4 | Partial | File exists and is readable, but grows without limit (B-2) and the program aborts if it is deleted or edited mid-run (B-3). |
+| MEM-4 | Done | Page-out writes a fixed-length slot in the file; page-in reads it back. Readable at any time; recreated if deleted or damaged. Details in PROJECT_CONTEXT.md, "Backing store". |
 | MEM-5 | Done | |
 | MEM-6 | Partial | Fault is resolved within the same tick; no extra tick cost (decision A-7). |
 | MEM-7, MEM-8 | Done | |
@@ -69,9 +69,9 @@ Behavior change from MO1: an undeclared operand in ADD/SUBTRACT reads as 0 as be
 
 | ID | Severity | Bug | Reproduce | Cause / fix idea |
 |---|---|---|---|---|
-| B-1 | Fixed (not committed) | `screen -s` processes were shut down by a violation. | Config min/max-mem-per-proc 4096. `screen -s s64 64`, wait 1 s, `screen -r s64`. Violated 3 of 3 runs (e.g. `0x554`). | `createProcess` calls `generator.generate`, which builds READ/WRITE addresses for a random size, then overwrites the size with the user's. Fixed: `generate(name, id, memSize = 0)`; `screen -s` passes its size, `scheduler-start` passes nothing (random, as before). Changed `processGen.h`, `processGen.cpp`, `scheduler.cpp`. |
-| B-2 | High | Paging slows down the longer the program runs. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fix: keep one entry per page (rewrite the file, or keep pages in memory and use the file as a mirror). |
-| B-3 | Medium | Program aborts if the backing store is deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed by B-2's in-memory approach, or by catching it. |
+| B-1 | Fixed (39d0d48) | `screen -s` processes were shut down by a violation. | Config min/max-mem-per-proc 4096. `screen -s s64 64`, wait 1 s, `screen -r s64`. Violated 3 of 3 runs (e.g. `0x554`). | `createProcess` calls `generator.generate`, which builds READ/WRITE addresses for a random size, then overwrites the size with the user's. Fixed: `generate(name, id, memSize = 0)`; `screen -s` passes its size, `scheduler-start` passes nothing (random, as before). Changed `processGen.h`, `processGen.cpp`, `scheduler.cpp`. |
+| B-2 | Fixed (not committed) | Paging slowed down the longer the program ran. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fixed: fixed-length slot lines, written and read in place with `seekp`/`seekg`, free slots reused. Each page-in/out touches one line. |
+| B-3 | Fixed (not committed) | Program aborted if the backing store was deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed: page-in checks the slot (PID, page, valid hex) and falls back to the in-memory copy if it is unreadable; every 100 ms the file is recreated if its size or header is wrong. |
 | B-4 | Low | `delays-per-exec` (spec spelling) is not accepted. | Config with `delays-per-exec 0`: initialize fails. | Accept both keys in `config.cpp`. Pre-existing from MO1. |
 | B-5 | Low | `screen -s <name>` with no size prints `Unrecognized command.` | | Could print a usage or `Invalid memory allocation.` |
 | B-6 | Low | PRINT supports only one `+` (`"a" + x + "b"` is rejected). | | Extend `parsePrint` if needed. |
@@ -99,14 +99,19 @@ Build: Linux g++ (C++17), no errors or warnings. Not yet rebuilt on Windows MinG
 | 12-05 | B-1 fix: `screen -s` × 22 (11 sizes × 2), config min/max 4096 | Pass: 22 finished, 0 terminated (before fix: 12 terminated, all sizes below 4096) |
 | 12-05 | B-1 fix: MO1 regression, RR/FCFS, SLEEP, `screen -c`, page-crossing, ASan/UBSan | Pass |
 | 12-05 | Backing store growth over 45 s | Fail: B-2 |
-| 12-05 | Delete backing store mid-run | Fail: B-3 |
+| 12-05 | Delete backing store mid-run | Fail: B-3 (before fix) |
+| 12-05 | B-2 fix: `scheduler-start` 60 s, 4 frames of 64 B, batch-process-freq 1 | Pass: steady 9,791 to 10,361 page-outs per 5 s, 51,000 used slots (9 MB) at the end (before: fell from 3,288 to 1,306 in 45 s) |
+| 12-05 | Page-in reads the file: process stores 4242, page is evicted, the file's bytes are edited to 7777 | Pass: process prints `a=7777` |
+| 12-05 | B-3 fix: delete the file, overwrite it with garbage, append garbage, all mid-run | Pass: no crash; within 0.3 s the file is back with a correct header, only 185-byte lines, no garbage or NUL bytes; no process terminated |
+| 12-05 | Backing store content: process writes 6 pages on 4 frames, then sleeps | Pass: file shows its 2 evicted pages with correct little-endian bytes; slots become FREE after page-in and when the process ends |
+| 12-05 | B-2/B-3 fix: paging integrity (18/18), page-crossing, B-1 sizes, `screen -c`, MO1 regression, RR/FCFS (3 runs each vs previous build: same range), SLEEP, ASan/UBSan, TSan | Pass |
 
 **MO1 regression checklist** (rerun after each change): run initialize before and after; `screen -s` then `process-smi` and `exit`; `screen -r` for a missing name; `screen -ls`; `report-util`; scheduler-start, scheduler-stop and both repeated; RR and FCFS with short processes; SLEEP; delay-per-exec.
 
 ## 5. Proposed next steps (awaiting approval)
 
-1. Commit the B-1 fix (awaiting approval).
-2. Fix B-2 and B-3 together (backing store redesign).
+1. Commit the B-2/B-3 fix (awaiting approval).
+2. (done) B-1, committed in 39d0d48.
 3. Tick counters, then `vmstat` (CMD-7).
 4. Main-menu `process-smi` (CMD-6).
 5. Accept `delays-per-exec` (B-4).

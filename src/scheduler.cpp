@@ -99,6 +99,8 @@ void Scheduler::tick(){
     
     cpuTicks++;
 
+    memory->flush_backing_store();  //keeps csopesy-backing-store.txt current and recreates it if deleted
+
     //scheduler-start: a new process every batch-process-freq ticks, at the END of the tick
     //(spec: "if one, a new process is generated at the end of each CPU cycle")
     if (generating && cpuTicks % config.batchProcessFreq == 0){
