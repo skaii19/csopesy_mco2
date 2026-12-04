@@ -36,6 +36,9 @@ void Scheduler::tick(){
 
     //run each core
     for (CPUCore& core : cores){
+        if (core.isIdle()) idleTicks++;   //vmstat: a core with no process this tick
+        else activeTicks++;               //running an instruction or busy-waiting its delay
+
         core.tick(config.delayPerExec, memory.get());
     }
 
@@ -271,4 +274,15 @@ SystemReport Scheduler::getReport() const {
     }
 
     return r;
+}
+
+VmStat Scheduler::getVmStat() const {
+    std::lock_guard<std::mutex> lock(mtx);
+
+    VmStat v;
+    v.memory = memory->statistics();
+    v.idleTicks = idleTicks;
+    v.activeTicks = activeTicks;
+    v.totalTicks = idleTicks + activeTicks;
+    return v;
 }

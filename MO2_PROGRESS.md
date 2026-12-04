@@ -1,6 +1,6 @@
 # MO2 Progress
 
-Last updated: 2026-12-05 (after B-2/B-3 fix).
+Last updated: 2026-12-05 (after vmstat).
 
 ## 1. Requirement status
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-05 (after B-2/B-3 fix).
 | CMD-4 | Done | Unchanged from MO1. |
 | CMD-5 | Done | Time is local 24-hour; address printed as uppercase hex, e.g. `0x900`. |
 | CMD-6 | Not started | Main menu has no `process-smi`. Inside a screen, `process-smi` shows the process (MO1 behavior). |
-| CMD-7 | Not started | No `vmstat`. No idle/active tick counters yet. |
+| CMD-7 | Done (not committed) | `vmstat` in the main menu, `vmstat -s` style. Tick counters per core per tick in `Scheduler::tick` (decisions A-11, A-12). |
 | INS-1 to INS-4 | Done | |
 | INS-5, INS-6 | Partial | Limit of 32 enforced and page 0 faults in; values are kept in a map, not in the page bytes (decision A-5). |
 | INS-7 | Done | |
@@ -104,15 +104,19 @@ Build: Linux g++ (C++17), no errors or warnings. Not yet rebuilt on Windows MinG
 | 12-05 | Page-in reads the file: process stores 4242, page is evicted, the file's bytes are edited to 7777 | Pass: process prints `a=7777` |
 | 12-05 | B-3 fix: delete the file, overwrite it with garbage, append garbage, all mid-run | Pass: no crash; within 0.3 s the file is back with a correct header, only 185-byte lines, no garbage or NUL bytes; no process terminated |
 | 12-05 | Backing store content: process writes 6 pages on 4 frames, then sleeps | Pass: file shows its 2 evicted pages with correct little-endian bytes; slots become FREE after page-in and when the process ends |
+| 12-05 | vmstat ticks: idle only; one 50-instruction process with delay 0 and 3 | Pass: active exactly 50 and 197 (= 50 + 49 × 3); idle + active = total; total is a multiple of num-cpu |
+| 12-05 | vmstat memory: process writes 6 pages on 4 × 64 B frames, sleeps, reads 2 | Pass: while sleeping 256 B used, 0 free, 6 in, 2 out, active ticks frozen at 7; after: 0 used, 8 in, 4 out, 11 active |
+| 12-05 | vmstat 10 times during scheduler-start | Pass: used + free = total and idle + active = total every time; all counters increase |
+| 12-05 | vmstat: B-1 sizes, `screen -c`, MO1 regression, RR/FCFS, SLEEP, ASan/UBSan, TSan (vmstat while scheduling) | Pass |
 | 12-05 | B-2/B-3 fix: paging integrity (18/18), page-crossing, B-1 sizes, `screen -c`, MO1 regression, RR/FCFS (3 runs each vs previous build: same range), SLEEP, ASan/UBSan, TSan | Pass |
 
 **MO1 regression checklist** (rerun after each change): run initialize before and after; `screen -s` then `process-smi` and `exit`; `screen -r` for a missing name; `screen -ls`; `report-util`; scheduler-start, scheduler-stop and both repeated; RR and FCFS with short processes; SLEEP; delay-per-exec.
 
 ## 5. Proposed next steps (awaiting approval)
 
-1. Commit the B-2/B-3 fix (awaiting approval).
+1. Commit vmstat (awaiting approval). B-2/B-3 committed in 258be6e.
 2. (done) B-1, committed in 39d0d48.
-3. Tick counters, then `vmstat` (CMD-7).
+3. (done) Tick counters and `vmstat` (CMD-7).
 4. Main-menu `process-smi` (CMD-6).
 5. Accept `delays-per-exec` (B-4).
 6. Group decisions on A-1, A-5, A-7, A-10.

@@ -313,6 +313,27 @@ std::string Console::buildReport() const {
     return out.str();
 }
 
+//vmstat: like Linux "vmstat -s", one right-aligned number per line
+std::string Console::buildVmstat() const {
+    VmStat v = scheduler->getVmStat();
+    std::ostringstream out;
+
+    auto row = [&out](uint64_t value, const std::string& label){
+        out << std::right << std::setw(12) << value << " " << label << "\n";
+    };
+
+    row(v.memory.total, "B total memory");
+    row(v.memory.used, "B used memory");
+    row(v.memory.free, "B free memory");
+    row(v.idleTicks, "idle cpu ticks");
+    row(v.activeTicks, "active cpu ticks");
+    row(v.totalTicks, "total cpu ticks");
+    row(v.memory.paged_in, "pages paged in");
+    row(v.memory.paged_out, "pages paged out");
+
+    return out.str();
+}
+
 void Console::run(){
 
     std::string command;
@@ -449,6 +470,10 @@ void Console::run(){
 
         else if (command == "screen -ls"){
             std::cout << buildReport() << "\n";
+        }
+
+        else if (command == "vmstat"){
+            std::cout << buildVmstat() << "\n";
         }
 
         else if (command == "report-util"){

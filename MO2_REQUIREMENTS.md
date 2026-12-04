@@ -84,3 +84,5 @@ Exact console messages are quoted because the black-box quiz checks them. Everyt
 | A-8 | Replacement algorithm is not named. | FIFO. | Decided |
 | A-9 | Meaning of "used memory". | Occupied frames × frame size. | Decided (in MemoryManager::statistics) |
 | A-10 | Whether `scheduler-start` processes should sometimes cause violations. | Generated addresses are always inside the process's memory. | Open |
+| A-11 | Whether a core busy-waiting a `delays-per-exec` delay is idle or active. | Active: the spec says the process stays in the CPU while busy-waiting. Ticks are counted per core, so total = num-cpu × elapsed ticks. | Decided (by Claude), needs group approval |
+| A-12 | Whether "pages paged in" includes a page's first touch (nothing to read from the backing store). | Yes: it counts every page loaded into a frame. "Paged out" counts evictions only, not frames freed when a process ends. | Decided (by Claude), needs group approval |

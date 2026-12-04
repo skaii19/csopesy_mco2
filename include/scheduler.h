@@ -29,6 +29,14 @@ struct ProcessInfo {
     uint32_t violationAddress = 0;
 };
 
+//everything vmstat prints, copied while locked
+struct VmStat {
+    Statistics memory;          //total/used/free bytes, pages paged in/out
+    uint64_t idleTicks = 0;     //summed over all cores: ticks a core had no process
+    uint64_t activeTicks = 0;   //ticks a core had a process (running an instruction or busy-waiting a delay)
+    uint64_t totalTicks = 0;    //idle + active = cores x elapsed ticks
+};
+
 //everything screen -ls / report-util print
 struct SystemReport {
     int totalCores = 0;
@@ -48,6 +56,8 @@ class Scheduler {
         std::deque<std::shared_ptr<Process>> readyQueue;
         std::vector<std::shared_ptr<Process>> allProcesses;
         uint64_t cpuTicks = 0;
+        uint64_t idleTicks = 0;     //for vmstat, per core per tick
+        uint64_t activeTicks = 0;
         std::vector<std::shared_ptr<Process>> sleepList;
         std::thread worker; //bg thread
 
@@ -96,5 +106,6 @@ class Scheduler {
         //copies of process data taken while locked, safe for the console to read afterwards
         bool getProcessInfo(const std::string& name, ProcessInfo& out) const; //false if no such name
         SystemReport getReport() const;
+        VmStat getVmStat() const;
 
 };

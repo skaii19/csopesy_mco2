@@ -32,7 +32,7 @@ Output files: `csopesy-log.txt` (`report-util`), `csopesy-backing-store.txt` (ba
 | `process.h/.cpp` | `Process`: instruction list, variables, logs, state, `executeNext(MemoryManager*)`. |
 | `processGen.h/.cpp` | Random processes for `scheduler-start` and `screen -s`. FOR loops are flattened when generated. |
 | `cpuCore.h/.cpp` | One CPU core: holds a process, counts quantum ticks, runs one instruction per tick (or one delay tick). |
-| `scheduler.h/.cpp` | Ready queue, sleep list, cores, tick loop thread, process creation, snapshots for the console. Owns the `MemoryManager`. |
+| `scheduler.h/.cpp` | Ready queue, sleep list, cores, tick loop thread, process creation, snapshots for the console (`getReport`, `getVmStat`). Owns the `MemoryManager`. Counts idle/active CPU ticks. |
 | `memoryManager.h/.cpp` | Demand paging: frames, per-process pages, FIFO replacement, backing store file, statistics. |
 | `utils.h/.cpp` | `getTimeNow()` (MM/DD/YYYY HH:MM:SSAM) and `getClockTime()` (HH:MM:SS). |
 
@@ -44,7 +44,7 @@ Output files: `csopesy-log.txt` (`report-util`), `csopesy-backing-store.txt` (ba
 
 **One tick (`Scheduler::tick`).**
 1. Idle cores take processes from the ready queue.
-2. Each core runs one instruction, or one delay tick. Page faults are handled inside the instruction.
+2. Each core runs one instruction, or one delay tick. Page faults are handled inside the instruction. Before that, each core adds 1 to `idleTicks` (no process) or `activeTicks` (has a process, including delay ticks) for `vmstat`.
 3. Sleeping processes count down. Woken ones go back to the ready queue.
 4. Finished or terminated processes leave their core and their memory is released. Sleeping ones go to the sleep list. Under RR, a process whose quantum is used up goes to the back of the ready queue.
 5. Idle cores are refilled.
