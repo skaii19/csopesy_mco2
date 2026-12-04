@@ -107,15 +107,27 @@ void Process::executeNext(MemoryManager* mem){
                 break;
 
             case InstructionType::ADD:{
+                //MO1: var1, var2 and var3 are automatically declared with 0 if not declared yet
+                //(each takes a symbol table slot; ignored once 32 variables exist)
+                bool targetDeclared = ensureVar(ins.target, mem);
+                if (ins.operand1.isVariable) ensureVar(ins.operand1.name, mem);
+                if (ins.operand2.isVariable) ensureVar(ins.operand2.name, mem);
+
                 uint16_t result = std::clamp(resolve(ins.operand1) + resolve(ins.operand2), 0, 65535);
-                if (ensureVar(ins.target, mem))
+                if (targetDeclared)
                     variables[ins.target] = result;
                 break;
             }
 
             case InstructionType::SUBTRACT:{
+                //MO1: var1, var2 and var3 are automatically declared with 0 if not declared yet
+                //(each takes a symbol table slot; ignored once 32 variables exist)
+                bool targetDeclared = ensureVar(ins.target, mem);
+                if (ins.operand1.isVariable) ensureVar(ins.operand1.name, mem);
+                if (ins.operand2.isVariable) ensureVar(ins.operand2.name, mem);
+
                 uint16_t result = std::clamp(resolve(ins.operand1) - resolve(ins.operand2), 0, 65535);
-                if (ensureVar(ins.target, mem))
+                if (targetDeclared)
                     variables[ins.target] = result;
                 break;
             }

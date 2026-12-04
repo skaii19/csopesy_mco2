@@ -1,6 +1,6 @@
 # MO2 Progress
 
-Last updated: 2026-12-05 (after B-4).
+Last updated: 2026-12-05 (after the final audit and the MO1 ADD auto-declare fix). Full audit: `MO2_FINAL_AUDIT.md`.
 
 ## 1. Requirement status
 
@@ -15,8 +15,8 @@ Last updated: 2026-12-05 (after B-4).
 | CMD-3 | Done | See section 2. |
 | CMD-4 | Done | Unchanged from MO1. |
 | CMD-5 | Done | Time is local 24-hour; address printed as uppercase hex, e.g. `0x900`. |
-| CMD-6 | Done (not committed) | Main-menu `process-smi` in the mockup's layout, memory in bytes (A-13), per-process memory = pages in frames (A-14). Inside a screen, `process-smi` still shows the process (MO1). |
-| CMD-7 | Done (not committed) | `vmstat` in the main menu, `vmstat -s` style. Tick counters per core per tick in `Scheduler::tick` (decisions A-11, A-12). |
+| CMD-6 | Done (9898a84) | Main-menu `process-smi` in the mockup's layout, memory in bytes (A-13), per-process memory = pages in frames (A-14). Inside a screen, `process-smi` still shows the process (MO1). |
+| CMD-7 | Done (68a67ab) | `vmstat` in the main menu, `vmstat -s` style. Tick counters per core per tick in `Scheduler::tick` (decisions A-11, A-12). |
 | INS-1 to INS-4 | Done | |
 | INS-5, INS-6 | Partial | Limit of 32 enforced and page 0 faults in; values are kept in a map, not in the page bytes (decision A-5). |
 | INS-7 | Done | |
@@ -63,16 +63,16 @@ Last updated: 2026-12-05 (after B-4).
 
 Files changed: `config.txt`, `include/` cpuCore.h, instruction.h, memoryManager.h, process.h, processGen.h, scheduler.h, utils.h, `src/` config.cpp, console.cpp, cpuCore.cpp, memoryManager.cpp, process.cpp, processGen.cpp, scheduler.cpp, utils.cpp. No new source files.
 
-Behavior change from MO1: an undeclared operand in ADD/SUBTRACT reads as 0 as before, but is no longer added to the variable list. Output is unchanged.
+MO1 rule restored (not committed): ADD/SUBTRACT automatically declare var1, var2 and var3 with 0 if undeclared (MO1 p. 2), each taking a symbol table slot. Between `39d0d48` and `9898a84` only var1 was declared, which only made a difference at the 32-variable limit.
 
 ## 3. Known bugs
 
 | ID | Severity | Bug | Reproduce | Cause / fix idea |
 |---|---|---|---|---|
 | B-1 | Fixed (39d0d48) | `screen -s` processes were shut down by a violation. | Config min/max-mem-per-proc 4096. `screen -s s64 64`, wait 1 s, `screen -r s64`. Violated 3 of 3 runs (e.g. `0x554`). | `createProcess` calls `generator.generate`, which builds READ/WRITE addresses for a random size, then overwrites the size with the user's. Fixed: `generate(name, id, memSize = 0)`; `screen -s` passes its size, `scheduler-start` passes nothing (random, as before). Changed `processGen.h`, `processGen.cpp`, `scheduler.cpp`. |
-| B-2 | Fixed (not committed) | Paging slowed down the longer the program ran. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fixed: fixed-length slot lines, written and read in place with `seekp`/`seekg`, free slots reused. Each page-in/out touches one line. |
-| B-3 | Fixed (not committed) | Program aborted if the backing store was deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed: page-in checks the slot (PID, page, valid hex) and falls back to the in-memory copy if it is unreadable; every 100 ms the file is recreated if its size or header is wrong. |
-| B-4 | Fixed (not committed) | `delays-per-exec` (spec spelling) was not accepted. | Config with `delays-per-exec 0`: initialize fails. | Fixed: `config.cpp` accepts both keys; error messages use the spec spelling. |
+| B-2 | Fixed (258be6e) | Paging slowed down the longer the program ran. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fixed: fixed-length slot lines, written and read in place with `seekp`/`seekg`, free slots reused. Each page-in/out touches one line. |
+| B-3 | Fixed (258be6e) | Program aborted if the backing store was deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed: page-in checks the slot (PID, page, valid hex) and falls back to the in-memory copy if it is unreadable; every 100 ms the file is recreated if its size or header is wrong. |
+| B-4 | Fixed (9898a84) | `delays-per-exec` (spec spelling) was not accepted. | Config with `delays-per-exec 0`: initialize fails. | Fixed: `config.cpp` accepts both keys; error messages use the spec spelling. |
 | B-5 | Low | `screen -s <name>` with no size prints `Unrecognized command.` | | Could print a usage or `Invalid memory allocation.` |
 | B-6 | Low | PRINT supports only one `+` (`"a" + x + "b"` is rejected). | | Extend `parsePrint` if needed. |
 
@@ -104,6 +104,9 @@ Build: Linux g++ (C++17), no errors or warnings. Not yet rebuilt on Windows MinG
 | 12-05 | Page-in reads the file: process stores 4242, page is evicted, the file's bytes are edited to 7777 | Pass: process prints `a=7777` |
 | 12-05 | B-3 fix: delete the file, overwrite it with garbage, append garbage, all mid-run | Pass: no crash; within 0.3 s the file is back with a correct header, only 185-byte lines, no garbage or NUL bytes; no process terminated |
 | 12-05 | Backing store content: process writes 6 pages on 4 frames, then sleeps | Pass: file shows its 2 evicted pages with correct little-endian bytes; slots become FREE after page-in and when the process ends |
+| 12-05 | MO1 ADD/SUBTRACT auto-declare: undeclared operands; 30 vars + `ADD v31 u1 u2` + `DECLARE w 5`; 31 vars + `ADD t u1 5`; target as 33rd | Pass: x=3/y=0, w=0 (ignored), t=5, t ignored; smoke check fails on 9898a84 (w=5) |
+| 12-05 | `screen -r`: never existed, finished, violation | Pass: exact spec wording for all three |
+| 12-05 | After ADD fix: smoke test 71/71, MO1 commands identical to reference, RR/FCFS, ASan/UBSan | Pass |
 | 12-05 | B-4: `delays-per-exec 3` and `delay-per-exec 3`, 5-instruction process | Pass: both initialize and give exactly 17 active ticks (before fix: spec spelling failed initialize) |
 | 12-05 | B-4: key missing, -1, abc, 4294967297 | Pass: initialize fails with a clear message naming `delays-per-exec` |
 | 12-05 | process-smi: before initialize, idle, one process on 1 of 4 cores with delay 200 doing 3 WRITEs | Pass: "Run initialize first."; 0%; CPU 25%, its memory 64 → 128 → 192 B with matching usage and util; 0 B after it finishes |
