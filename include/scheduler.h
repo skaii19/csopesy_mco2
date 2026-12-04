@@ -1,4 +1,5 @@
 #pragma once
+#pragma once
 #include "config.h"
 #include <memory>
 #include "cpuCore.h"
@@ -84,7 +85,7 @@ class Scheduler {
         bool isGenerating() const;
 
         //screen -s: makes a random process with this name, nullptr if the name is taken
-        std::shared_ptr<Process> createProcess(const std::string& name);
+        std::shared_ptr<Process> createProcess(const std::string& name, uint64_t mem);
 
         //copies of process data taken while locked, safe for the console to read afterwards
         bool getProcessInfo(const std::string& name, ProcessInfo& out) const; //false if no such name

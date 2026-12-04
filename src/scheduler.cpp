@@ -186,7 +186,7 @@ bool Scheduler::isGenerating() const {
     return generating;
 }
 
-std::shared_ptr<Process> Scheduler::createProcess(const std::string& name){
+std::shared_ptr<Process> Scheduler::createProcess(const std::string& name, std::uint64_t mem){
     std::lock_guard<std::mutex> lock(mtx);
 
     if (byName.count(name)){ //names must be unique so screen -r knows which one you mean

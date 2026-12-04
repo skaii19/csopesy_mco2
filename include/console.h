@@ -16,6 +16,7 @@ class Console {
 
         void printHeader() const;
         void clearScreen() const;
+        std::string buildProcessSmi() const;
         bool screenLoop(const std::string& name);   //false if input ended (Ctrl+Z), so run() can stop too
         void printProcessSmi(const ProcessInfo& info) const;
         std::string buildReport() const;            //shared by screen -ls and report-util

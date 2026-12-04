@@ -109,9 +109,5 @@ std::shared_ptr<Process> ProcessGenerator::generate(const std::string& name, uin
         p->addInstruction(ins);
     }
 
-    // pages required
-    int m = randBetween(config.minMemPerProc, config.maxMemPerProc);
-    int pages = m / config.memPerFrame;
-
     return p;
 }

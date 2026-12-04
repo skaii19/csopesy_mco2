@@ -49,6 +49,28 @@ void Console::printProcessSmi(const ProcessInfo& info) const {
     }
 }
 
+std::string Console::buildProcessSmi() const {
+    SystemReport r = scheduler->getReport();
+    std::ostringstream out;
+
+    int utilization = r.totalCores ? (r.coresUsed * 100 / r.totalCores) : 0;
+    out << "CPU Utilization: " << utilization << "%\n";
+    out << "Memory Usage: " << r.coresUsed << " / " << config.maxOverallMem << "\n"; // change to actual memory usage
+    out << "Memory Utilization: " << (r.totalCores - r.coresUsed) << "\n\n"; // change to mem used / total mem
+    out << "--------------------------------------\n";
+
+    //std::left + std::setw(n): pad the next value with spaces to n characters, so columns line up
+    out << "Running processes and Memory usage:\n";
+    for (const ProcessInfo& p : r.running){
+        out << std::left << std::setw(12) << p.name
+            << p.memSize << "\n";
+    }
+    
+    out << "--------------------------------------\n";
+
+    return out.str();
+}
+
 //the process screen after screen -s / screen -r
 bool Console::screenLoop(const std::string& name){
     clearScreen();
@@ -77,10 +99,7 @@ bool Console::screenLoop(const std::string& name){
         }
 
         else if (command == "process-smi"){
-            //fresh copy every time, the process keeps running in the background
-            if (scheduler->getProcessInfo(name, info)){
-                printProcessSmi(info);
-            }
+            std::cout << buildProcessSmi() << "\n";
         }
 
         // mco2 additions
@@ -186,7 +205,7 @@ void Console::run(){
                 std::cout << "Invalid memory allocation.";
                 continue;
             }
-            if (scheduler->createProcess(name)){
+            if (scheduler->createProcess(name, stoi(memSize))){
                 if (!screenLoop(name)) break;
             }
             else{
