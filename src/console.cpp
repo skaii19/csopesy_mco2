@@ -220,24 +220,30 @@ void Console::printProcessSmi(const ProcessInfo& info) const {
     }
 }
 
+//main-menu process-smi: summary like nvidia-smi (spec mockup p. 4), memory in bytes
 std::string Console::buildProcessSmi() const {
     SystemReport r = scheduler->getReport();
     std::ostringstream out;
 
-    int utilization = r.totalCores ? (r.coresUsed * 100 / r.totalCores) : 0;
-    out << "CPU Utilization: " << utilization << "%\n";
-    out << "Memory Usage: " << r.coresUsed << " / " << config.maxOverallMem << "\n"; // change to actual memory usage
-    out << "Memory Utilization: " << (r.totalCores - r.coresUsed) << "\n\n"; // change to mem used / total mem
-    out << "--------------------------------------\n";
+    int cpuUtil = r.totalCores ? (r.coresUsed * 100 / r.totalCores) : 0;
+    uint64_t memUtil = r.memory.total ? (r.memory.used * 100 / r.memory.total) : 0;
+
+    out << "--------------------------------------------\n";
+    out << "| PROCESS-SMI V01.00 Driver Version: 01.00 |\n";
+    out << "--------------------------------------------\n";
+    out << "CPU-Util: " << cpuUtil << "%\n";
+    out << "Memory Usage: " << r.memory.used << "B / " << r.memory.total << "B\n";
+    out << "Memory Util: " << memUtil << "%\n";
+    out << "============================================\n";
+    out << "Running processes and memory usage:\n";
+    out << "--------------------------------------------\n";
 
     //std::left + std::setw(n): pad the next value with spaces to n characters, so columns line up
-    out << "Running processes and Memory usage:\n";
     for (const ProcessInfo& p : r.running){
-        out << std::left << std::setw(12) << p.name
-            << p.memSize << "\n";
+        out << std::left << std::setw(12) << p.name << " " << p.memInFrames << "B\n";
     }
-    
-    out << "--------------------------------------\n";
+
+    out << "--------------------------------------------\n";
 
     return out.str();
 }
@@ -470,6 +476,10 @@ void Console::run(){
 
         else if (command == "screen -ls"){
             std::cout << buildReport() << "\n";
+        }
+
+        else if (command == "process-smi"){
+            std::cout << buildProcessSmi() << "\n";
         }
 
         else if (command == "vmstat"){

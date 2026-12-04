@@ -26,7 +26,7 @@ Output files: `csopesy-log.txt` (`report-util`), `csopesy-backing-store.txt` (ba
 | File | Role |
 |---|---|
 | `src/main.cpp` | Entry point. Creates a `Console` and calls `run()`. |
-| `console.h/.cpp` | Main menu loop, command parsing, process screens, report text. Also holds the `screen -c` instruction parser (static functions). |
+| `console.h/.cpp` | Main menu loop, command parsing, process screens, report text (`screen -ls`, `report-util`, `process-smi`, `vmstat`). Also holds the `screen -c` instruction parser (static functions). |
 | `config.h/.cpp` | `Config` struct and `Config::load` (bool + error string, no exceptions). |
 | `instruction.h` | `InstructionType`, `Operand`, `Instruction` (plus `address` and `message` for MO2). |
 | `process.h/.cpp` | `Process`: instruction list, variables, logs, state, `executeNext(MemoryManager*)`. |

@@ -84,7 +84,7 @@ bool Config::load(const std::string& path, std::string& error){
                 maxIns = std::stoull(value);
             }
 
-            else if (key == "delay-per-exec"){
+            else if (key == "delays-per-exec" || key == "delay-per-exec"){  //spec spells it delays-per-exec; MO1 config used delay-per-exec
 
                 if (!isPosi(value)) {
                     error += "Invalid value for " + key + "\n";
@@ -167,7 +167,7 @@ bool Config::load(const std::string& path, std::string& error){
 
         //no need to check below 0, because uint64_t can never be negative
         if (delayPerExec > 4294967296) {
-            error += "delay-per-exec must be between 0 and 4294967296 (inclusive) or key is missing\n";
+            error += "delays-per-exec must be between 0 and 4294967296 (inclusive) or key is missing\n";
             isValid = false;
         }
 

@@ -18,6 +18,7 @@ struct ProcessInfo {
     std::string name;
     uint64_t id = 0;
     uint64_t memSize = 0;
+    uint64_t memInFrames = 0;       //bytes of its pages currently in frames (resident pages x frame size)
     std::string creationTime;
     std::vector<std::string> logs;  //only filled for process-smi
     uint64_t currentLine = 0;
@@ -43,6 +44,7 @@ struct SystemReport {
     int coresUsed = 0;
     std::vector<ProcessInfo> running;   //currently on a core
     std::vector<ProcessInfo> finished;
+    Statistics memory;                  //total/used/free bytes, for process-smi
 };
 
 

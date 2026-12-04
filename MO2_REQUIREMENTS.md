@@ -77,7 +77,7 @@ Exact console messages are quoted because the black-box quiz checks them. Everyt
 | A-1 | The `screen -c` sample omits the memory size, but the syntax requires it. | Size is optional. If omitted, `max-mem-per-proc` is used. | Decided (by Claude), needs group approval |
 | A-2 | Command named "scheduler-test", "scheduler-start" and "scheduler_start" in different places. | `scheduler-start` (MO1 name). | Decided |
 | A-3 | Key named both `max-mem-proc` and `max-mem-per-proc`. | `max-mem-per-proc`. | Decided |
-| A-4 | Key spelled `delays-per-exec` in the spec; MO1 code reads `delay-per-exec`. | Should accept both. | Open (see MO2_PROGRESS.md B-4) |
+| A-4 | Key spelled `delays-per-exec` in the spec; MO1 code reads `delay-per-exec`. | Both accepted. | Decided (B-4 fixed) |
 | A-5 | Where the symbol table sits in the address space, and whether WRITE may touch it. | Symbol table is page 0. Variable values are kept in a map, so a WRITE to 0x0 to 0x3F does not change variables. | Decided (by Claude), needs group approval |
 | A-6 | A uint16 at an odd address or across a page boundary. | Allowed. Both pages are made resident. | Decided |
 | A-7 | Whether a page fault costs CPU ticks. | Currently costs no extra tick: the fault is resolved and the instruction runs in the same tick. | Open |
@@ -86,3 +86,5 @@ Exact console messages are quoted because the black-box quiz checks them. Everyt
 | A-10 | Whether `scheduler-start` processes should sometimes cause violations. | Generated addresses are always inside the process's memory. | Open |
 | A-11 | Whether a core busy-waiting a `delays-per-exec` delay is idle or active. | Active: the spec says the process stays in the CPU while busy-waiting. Ticks are counted per core, so total = num-cpu × elapsed ticks. | Decided (by Claude), needs group approval |
 | A-12 | Whether "pages paged in" includes a page's first touch (nothing to read from the backing store). | Yes: it counts every page loaded into a frame. "Paged out" counts evictions only, not frames freed when a process ends. | Decided (by Claude), needs group approval |
+| A-13 | The `process-smi` mockup shows MiB, but our memory is at most 65,536 bytes. | Bytes, written `B` (e.g. `Memory Usage: 256B / 16384B`), same as `vmstat`. | Decided (group approved) |
+| A-14 | What `process-smi` lists as a process's memory. | Its pages currently in frames × frame size, so the list adds up to "Memory Usage". Only processes on a core are listed ("Running processes"), so the list can add up to less when processes waiting in the queue also hold frames. | Decided (group approved) |

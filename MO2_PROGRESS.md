@@ -1,13 +1,13 @@
 # MO2 Progress
 
-Last updated: 2026-12-05 (after vmstat).
+Last updated: 2026-12-05 (after B-4).
 
 ## 1. Requirement status
 
 | ID | Status | Notes |
 |---|---|---|
 | CFG-1, CFG-2 | Done | Unchanged from MO1. |
-| CFG-3 | Partial | `delays-per-exec` spelling not accepted (B-4). |
+| CFG-3 | Done | Both `delays-per-exec` (spec) and `delay-per-exec` (MO1) are accepted (B-4 fixed). |
 | CFG-4, CFG-5 | Done | Keys stored and validated: power of 2, [64, 65536], min ≤ max, frame ≤ total. A config without these keys now fails `initialize`. |
 | CFG-6 | Done | Random power of 2 between min and max (`ProcessGenerator::randomMemSize`). |
 | CMD-1 | Done | Random instructions are generated for the user's size (B-1 fixed). |
@@ -15,7 +15,7 @@ Last updated: 2026-12-05 (after vmstat).
 | CMD-3 | Done | See section 2. |
 | CMD-4 | Done | Unchanged from MO1. |
 | CMD-5 | Done | Time is local 24-hour; address printed as uppercase hex, e.g. `0x900`. |
-| CMD-6 | Not started | Main menu has no `process-smi`. Inside a screen, `process-smi` shows the process (MO1 behavior). |
+| CMD-6 | Done (not committed) | Main-menu `process-smi` in the mockup's layout, memory in bytes (A-13), per-process memory = pages in frames (A-14). Inside a screen, `process-smi` still shows the process (MO1). |
 | CMD-7 | Done (not committed) | `vmstat` in the main menu, `vmstat -s` style. Tick counters per core per tick in `Scheduler::tick` (decisions A-11, A-12). |
 | INS-1 to INS-4 | Done | |
 | INS-5, INS-6 | Partial | Limit of 32 enforced and page 0 faults in; values are kept in a map, not in the page bytes (decision A-5). |
@@ -72,7 +72,7 @@ Behavior change from MO1: an undeclared operand in ADD/SUBTRACT reads as 0 as be
 | B-1 | Fixed (39d0d48) | `screen -s` processes were shut down by a violation. | Config min/max-mem-per-proc 4096. `screen -s s64 64`, wait 1 s, `screen -r s64`. Violated 3 of 3 runs (e.g. `0x554`). | `createProcess` calls `generator.generate`, which builds READ/WRITE addresses for a random size, then overwrites the size with the user's. Fixed: `generate(name, id, memSize = 0)`; `screen -s` passes its size, `scheduler-start` passes nothing (random, as before). Changed `processGen.h`, `processGen.cpp`, `scheduler.cpp`. |
 | B-2 | Fixed (not committed) | Paging slowed down the longer the program ran. | 4 frames of 64 B, `scheduler-start`: page-outs per 5 s fell from 3,288 to 1,306 within 45 s (file 3.6 MB). | Eviction appends a line; every page-in scans the whole file. Fixed: fixed-length slot lines, written and read in place with `seekp`/`seekg`, free slots reused. Each page-in/out touches one line. |
 | B-3 | Fixed (not committed) | Program aborted if the backing store was deleted or edited during paging. | Delete `csopesy-backing-store.txt` during `scheduler-start`: `terminate called ... backing-store page is missing or corrupted`. | Uncaught `std::runtime_error` in the scheduler thread. Fixed: page-in checks the slot (PID, page, valid hex) and falls back to the in-memory copy if it is unreadable; every 100 ms the file is recreated if its size or header is wrong. |
-| B-4 | Low | `delays-per-exec` (spec spelling) is not accepted. | Config with `delays-per-exec 0`: initialize fails. | Accept both keys in `config.cpp`. Pre-existing from MO1. |
+| B-4 | Fixed (not committed) | `delays-per-exec` (spec spelling) was not accepted. | Config with `delays-per-exec 0`: initialize fails. | Fixed: `config.cpp` accepts both keys; error messages use the spec spelling. |
 | B-5 | Low | `screen -s <name>` with no size prints `Unrecognized command.` | | Could print a usage or `Invalid memory allocation.` |
 | B-6 | Low | PRINT supports only one `+` (`"a" + x + "b"` is rejected). | | Extend `parsePrint` if needed. |
 
@@ -104,6 +104,11 @@ Build: Linux g++ (C++17), no errors or warnings. Not yet rebuilt on Windows MinG
 | 12-05 | Page-in reads the file: process stores 4242, page is evicted, the file's bytes are edited to 7777 | Pass: process prints `a=7777` |
 | 12-05 | B-3 fix: delete the file, overwrite it with garbage, append garbage, all mid-run | Pass: no crash; within 0.3 s the file is back with a correct header, only 185-byte lines, no garbage or NUL bytes; no process terminated |
 | 12-05 | Backing store content: process writes 6 pages on 4 frames, then sleeps | Pass: file shows its 2 evicted pages with correct little-endian bytes; slots become FREE after page-in and when the process ends |
+| 12-05 | B-4: `delays-per-exec 3` and `delay-per-exec 3`, 5-instruction process | Pass: both initialize and give exactly 17 active ticks (before fix: spec spelling failed initialize) |
+| 12-05 | B-4: key missing, -1, abc, 4294967297 | Pass: initialize fails with a clear message naming `delays-per-exec` |
+| 12-05 | process-smi: before initialize, idle, one process on 1 of 4 cores with delay 200 doing 3 WRITEs | Pass: "Run initialize first."; 0%; CPU 25%, its memory 64 → 128 → 192 B with matching usage and util; 0 B after it finishes |
+| 12-05 | process-smi 5 times during scheduler-start (256 B and 16 KB configs) | Pass: CPU 100%, util = used / total, listed processes add up to no more than used |
+| 12-05 | process-smi: inside a screen (MO1), B-1 sizes, `screen -c`, MO1 regression, RR/FCFS, vmstat, ASan/UBSan, TSan | Pass |
 | 12-05 | vmstat ticks: idle only; one 50-instruction process with delay 0 and 3 | Pass: active exactly 50 and 197 (= 50 + 49 × 3); idle + active = total; total is a multiple of num-cpu |
 | 12-05 | vmstat memory: process writes 6 pages on 4 × 64 B frames, sleeps, reads 2 | Pass: while sleeping 256 B used, 0 free, 6 in, 2 out, active ticks frozen at 7; after: 0 used, 8 in, 4 out, 11 active |
 | 12-05 | vmstat 10 times during scheduler-start | Pass: used + free = total and idle + active = total every time; all counters increase |
@@ -114,10 +119,10 @@ Build: Linux g++ (C++17), no errors or warnings. Not yet rebuilt on Windows MinG
 
 ## 5. Proposed next steps (awaiting approval)
 
-1. Commit vmstat (awaiting approval). B-2/B-3 committed in 258be6e.
+1. Commit process-smi (awaiting approval). vmstat committed in 68a67ab.
 2. (done) B-1, committed in 39d0d48.
 3. (done) Tick counters and `vmstat` (CMD-7).
-4. Main-menu `process-smi` (CMD-6).
-5. Accept `delays-per-exec` (B-4).
+4. (done) Main-menu `process-smi` (CMD-6).
+5. (done) Accept `delays-per-exec` (B-4).
 6. Group decisions on A-1, A-5, A-7, A-10.
 7. `README.txt` and PPT.

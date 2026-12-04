@@ -228,6 +228,9 @@ ProcessInfo Scheduler::snapshot(const std::shared_ptr<Process>& p, bool withLogs
     info.name = p->getName();
     info.id = p->getID();
     info.memSize = p->getMemorySize();
+    if (memory->contains(p->getID())){   //finished processes have released their memory
+        info.memInFrames = memory->resident_pages(p->getID()) * config.memPerFrame;
+    }
     info.creationTime = p->getCreationTime();
     if (withLogs) info.logs = p->getLogs();  //copies the vector
     info.currentLine = p->getCurrentLine();
@@ -257,6 +260,7 @@ SystemReport Scheduler::getReport() const {
 
     SystemReport r;
     r.totalCores = cores.size();
+    r.memory = memory->statistics();
 
     //running = whatever is on a core right now, in core order
     for (const CPUCore& core : cores){
