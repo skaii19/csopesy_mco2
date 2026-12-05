@@ -15,10 +15,6 @@ static void trim(std::string& s){
     s.erase(s.find_last_not_of(" \t\r\n") + 1);
 }
 
-//---------- screen -c instruction parsing ----------
-//parseInstruction: one instruction, e.g. "ADD varA varA varB" or PRINT("Result: " + varC)
-//parseInstructionList: semicolon-separated list (; inside quotes doesn't split, empty pieces skipped), 1-50 instructions
-
 static bool isVarName(const std::string& s){
     if (s.empty() || !(std::isalpha((unsigned char)s[0]) || s[0] == '_')) return false;
     for (char c : s){
@@ -27,7 +23,6 @@ static bool isVarName(const std::string& s){
     return true;
 }
 
-//decimal number -> uint16, clamped to [0, 65535]
 static bool parseValue(const std::string& s, uint16_t& out){
     if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos) return false;
     if (s.size() > 18){ out = 65535; return true; }  //too long for stoull, clamp
@@ -36,7 +31,6 @@ static bool parseValue(const std::string& s, uint16_t& out){
     return true;
 }
 
-//"0x500" (or "500") -> address
 static bool parseAddress(const std::string& s, uint32_t& out){
     std::string hex = s;
     if (hex.size() > 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) hex = hex.substr(2);
@@ -46,7 +40,6 @@ static bool parseAddress(const std::string& s, uint32_t& out){
     return true;
 }
 
-//operand is a variable name or a number
 static bool parseOperand(const std::string& s, Operand& op){
     if (isVarName(s)){
         op.isVariable = true;
@@ -57,7 +50,6 @@ static bool parseOperand(const std::string& s, Operand& op){
     return parseValue(s, op.value);
 }
 
-//PRINT(...) contents: "text", var, or "text" + var
 static bool parsePrint(std::string inside, Instruction& ins, std::string& error){
     trim(inside);
     if (inside.empty()){ error = "PRINT needs a message"; return false; }
@@ -91,7 +83,6 @@ static bool parseInstruction(const std::string& raw, Instruction& ins, std::stri
     trim(text);
     ins = Instruction{};
 
-    //PRINT has parentheses instead of spaces, handle it first
     if (text.rfind("PRINT", 0) == 0){
         size_t open = text.find('(');
         size_t close = text.rfind(')');
@@ -144,7 +135,7 @@ static bool parseInstruction(const std::string& raw, Instruction& ins, std::stri
 static bool parseInstructionList(const std::string& text, std::vector<Instruction>& out, std::string& error){
     out.clear();
 
-    //split on ; but not inside quotes
+    //split on ;
     std::vector<std::string> pieces;
     std::string current;
     bool inQuotes = false;
@@ -174,7 +165,6 @@ static bool parseInstructionList(const std::string& text, std::vector<Instructio
     return true;
 }
 
-//memory size for screen -s / screen -c: digits only, power of 2, [64, 65536]
 static bool parseMemSize(const std::string& s, uint64_t& out){
     if (s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos) return false;
     out = std::stoull(s);
@@ -196,7 +186,7 @@ void Console::printHeader() const {
 }
 
 void Console::clearScreen() const {
-    std::system("cls");   //Windows command; on Linux/Mac it would be "clear"
+    std::system("cls");
 }
 
 void Console::printProcessSmi(const ProcessInfo& info) const {
@@ -425,15 +415,12 @@ void Console::run(){
                 continue;
             }
 
-            //memory size can be left out (the spec's samples do): then the largest allowed size is used,
-            //so any address the instructions use (e.g. 0x500 in the spec's faulty_process) is valid
-            uint64_t mem = 65536;
+            uint64_t mem = config.maxOverallMem;
             if (parts.size() == 4 && !parseMemSize(parts[3], mem)){
                 std::cout << "Invalid memory allocation.\n";
                 continue;
             }
 
-            //text between the outer quotes, with \" turned back into "
             std::string body = command.substr(firstQuote + 1, lastQuote - firstQuote - 1);
             std::string unescaped;
             for (size_t i = 0; i < body.size(); i++){

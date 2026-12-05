@@ -60,7 +60,7 @@ bool Process::isSleeping() const{ return state == State::SLEEPING; }
 uint16_t Process::resolve(const Operand& op){
 
     if (op.isVariable){
-        auto it = variables.find(op.name);  //find, not [], so an undeclared variable doesn't sneak past the 32-variable limit
+        auto it = variables.find(op.name);
         return it == variables.end() ? 0 : it->second;
     }
 
@@ -69,8 +69,6 @@ uint16_t Process::resolve(const Operand& op){
 
 }
 
-//makes sure a variable exists before it is written
-//new variables take a slot in the 64-byte symbol table (max 32); once full, the declaration is ignored
 bool Process::ensureVar(const std::string& varName, MemoryManager* mem){
     if (mem){
         mem->touch_symbol_table(ID);  //symbol table page must be resident (page fault if not)
@@ -124,8 +122,6 @@ void Process::executeNext(MemoryManager* mem){
                 break;
 
             case InstructionType::ADD:{
-                //MO1: var1, var2 and var3 are automatically declared with 0 if not declared yet
-                //(each takes a symbol table slot; ignored once 32 variables exist)
                 bool targetDeclared = ensureVar(ins.target, mem);
                 if (ins.operand1.isVariable) ensureVar(ins.operand1.name, mem);
                 if (ins.operand2.isVariable) ensureVar(ins.operand2.name, mem);
@@ -137,8 +133,6 @@ void Process::executeNext(MemoryManager* mem){
             }
 
             case InstructionType::SUBTRACT:{
-                //MO1: var1, var2 and var3 are automatically declared with 0 if not declared yet
-                //(each takes a symbol table slot; ignored once 32 variables exist)
                 bool targetDeclared = ensureVar(ins.target, mem);
                 if (ins.operand1.isVariable) ensureVar(ins.operand1.name, mem);
                 if (ins.operand2.isVariable) ensureVar(ins.operand2.name, mem);
@@ -173,7 +167,6 @@ void Process::executeNext(MemoryManager* mem){
         }
     }
     catch (const AccessViolation& e){
-        //spec: invalid address shuts the process down
         state = State::TERMINATED;
         violationTime = getClockTime();
         violationAddress = e.address();
@@ -190,7 +183,7 @@ void Process::executeNext(MemoryManager* mem){
 }
 
 void Process::decrementSleep(){
-    if (sleep_ticks > 0) //sleep_ticks is uint16_t, so can't be negative
+    if (sleep_ticks > 0)
         sleep_ticks--;
 }
 
@@ -199,6 +192,6 @@ bool Process::hasInsLeft() const{
 }
 
 void Process::decrementDelay(){
-    if (delay_left > 0) //delay_left is uint16_t, so can't be negative
+    if (delay_left > 0)
         delay_left--;
 }

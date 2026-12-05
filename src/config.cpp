@@ -169,7 +169,6 @@ bool Config::load(const std::string& path, std::string& error){
             isValid = false;
         }
 
-        //no need to check below 0, because uint64_t can never be negative
         if (delayPerExec > 4294967296) {
             error += "delays-per-exec must be between 0 and 4294967296 (inclusive) or key is missing\n";
             isValid = false;
@@ -189,7 +188,6 @@ bool Config::load(const std::string& path, std::string& error){
 
         // mco2 additions
 
-        //all memory values: [64, 65536] and a power of 2
         auto checkMem = [&](const std::string& key, uint64_t v){
             if ((v & (v - 1)) != 0) {
                 error += key + " must be a power of 2\n";

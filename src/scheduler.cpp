@@ -1,6 +1,6 @@
 #include "scheduler.h"
 
-constexpr int TICK_MS = 1; //acts like a normal variable unlike define
+constexpr int TICK_MS = 1;
 
 Scheduler::Scheduler (const Config& con): config(con), generator(con),
     memory(std::make_unique<MemoryManager>(con)){
@@ -16,8 +16,6 @@ void Scheduler::addProcess(std::shared_ptr<Process> p){
     addUnlocked(p);
 }
 
-//the actual adding, without locking
-//used by addProcess (after it locks) and by tick() (already locked by loop())
 void Scheduler::addUnlocked(std::shared_ptr<Process> p){
     allProcesses.push_back(p);
     readyQueue.push_back(p);
@@ -25,11 +23,6 @@ void Scheduler::addUnlocked(std::shared_ptr<Process> p){
 }
 
 //assign ready processes to idle cores, in queue order
-//spec: page faults are handled only once a process is assigned a CPU worker.
-//A page fault never takes a frame from another process on a core, so every process on a core keeps at least
-//one frame: one with no frame gets its symbol table page as soon as it is assigned. If no frame is free or
-//held by a process off a core, it waits at the front of the ready queue and the core stays idle
-//(CPU < 100% when memory is too small for every process).
 void Scheduler::fillCores(){
 
     for (CPUCore& core : cores){
@@ -39,9 +32,16 @@ void Scheduler::fillCores(){
 
         std::shared_ptr<Process> p = readyQueue.front();
 
+        if (!memory->contains(p->getID())){
+            if (p->getMemorySize() > config.maxOverallMem){
+                break;  //can never fit in memory
+            }
+            memory->allocate(p->getID(), p->getName(), p->getMemorySize());
+        }
+
         if (memory->resident_pages(p->getID()) == 0){
             if (memory->claimable_frames() == 0){
-                break;  //no frame for it: it waits, and so does everything behind it
+                break;  //no frame, wait
             }
             memory->touch_symbol_table(p->getID());  //page fault on assignment
         }
@@ -59,18 +59,16 @@ void Scheduler::tick(){
 
     //run each core
     for (CPUCore& core : cores){
-        if (core.isIdle()) idleTicks++;   //vmstat: a core with no process this tick
-        else activeTicks++;               //running an instruction or busy-waiting its delay
-
         if (!core.isIdle() && core.getProcess()->needsInstructions()){
             generator.fillInstructions(*core.getProcess());   //generated processes get their instructions as they run
         }
 
         core.tick(config.delayPerExec, memory.get());
+
+        if (core.executedLastTick()) activeTicks++;
+        else idleTicks++;
     }
 
-    //store new updated list of sleeping processes
-    //avoids messy indexing when sleeping processes in the middle of the vector wake up
     std::vector<std::shared_ptr<Process>> stillSleeping;
 
     for (std::shared_ptr<Process> p : sleepList){
@@ -104,7 +102,7 @@ void Scheduler::tick(){
 
         if (core.getProcess()->isFinished() || core.getProcess()->isTerminated()){
             std::shared_ptr<Process> p = core.release();
-            memory->release(p->getID());   //free its frames
+            memory->release(p->getID());   //free frames
         }
 
         else if (core.getProcess()->isSleeping()){
@@ -123,15 +121,12 @@ void Scheduler::tick(){
         }
     }
 
-     // Re-fill cores immediately after release
     fillCores();
     
     cpuTicks++;
 
-    memory->flush_backing_store();  //keeps csopesy-backing-store.txt current and recreates it if deleted
+    memory->flush_backing_store();
 
-    //scheduler-start: a new process every batch-process-freq ticks, at the END of the tick
-    //(spec: "if one, a new process is generated at the end of each CPU cycle")
     if (generating && cpuTicks % config.batchProcessFreq == 0){
         generateUnlocked();
     }
@@ -151,20 +146,16 @@ void Scheduler::start(){
     }
     
     running = true;
-    worker = std::thread(&Scheduler::loop, this); //1st param - points to loop function of a Scheduler
+    worker = std::thread(&Scheduler::loop, this);
 }
     
 void Scheduler::loop(){
 
-    //windows only wakes sleeping threads every ~16ms, so "tick then sleep 1ms" really gives ~62 ticks/sec
-    //instead: check the real clock each time we wake up, and run however many ticks should have happened by now
-    //(steady_clock = stopwatch clock, only moves forward)
     auto start = std::chrono::steady_clock::now();
     uint64_t done = 0; //ticks run since this loop() started (local, so start()/stop()/start() begins again from 0)
 
     while (running){
 
-        //milliseconds since start: (now - start) is a duration, cast it to ms, .count() makes it a plain number
         uint64_t elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now() - start).count();
         uint64_t target = elapsed / TICK_MS; //ticks that should have happened by now
@@ -188,12 +179,9 @@ void Scheduler::stop(){
         worker.join(); //console thread waits for worker thread to finish b4 continuing
 }
       
-//always join worker thread first b4 destroying Scheduler object
 Scheduler::~Scheduler(){ stop(); }
 
 
-//makes the next auto-named process (p01, p02, ...) and adds it
-//skips a name if the user already took it with screen -s
 void Scheduler::generateUnlocked(){
     std::string name;
     do {
@@ -203,8 +191,7 @@ void Scheduler::generateUnlocked(){
     } while (byName.count(name));
 
     std::shared_ptr<Process> p = generator.generate(name, nextID++);
-    memory->allocate(p->getID(), p->getName(), p->getMemorySize());
-    addUnlocked(p);
+    addUnlocked(p);   //its memory is allocated when it is first assigned a core (fillCores)
 }
 
 void Scheduler::startGenerating(){
@@ -232,23 +219,23 @@ std::shared_ptr<Process> Scheduler::createProcess(const std::string& name, std::
 
     std::shared_ptr<Process> p;
 
-    if (instructions){       //screen -c
+    // screen -c
+    if (instructions){
         p = std::make_shared<Process>(name, nextID++);
         for (const Instruction& ins : *instructions){
             p->addInstruction(ins);
         }
     }
-    else {                   //screen -s
+    // screen -s
+    else {
         p = generator.generate(name, nextID++, mem);
     }
 
-    p->setMemory(mem);       //screen -c processes have no size until here (screen -s already has it)
-    memory->allocate(p->getID(), p->getName(), mem);
+    p->setMemory(mem);
     addUnlocked(p);
     return p;
 }
 
-//copies the fields the console needs; caller must hold mtx
 ProcessInfo Scheduler::snapshot(const std::shared_ptr<Process>& p, bool withLogs) const {
     ProcessInfo info;
     info.name = p->getName();
@@ -288,15 +275,15 @@ SystemReport Scheduler::getReport() const {
     r.totalCores = cores.size();
     r.memory = memory->statistics();
 
-    //running = whatever is on a core right now, in core order
     for (const CPUCore& core : cores){
-        if (!core.isIdle()){
+        if (core.executedLastTick()){
             r.coresUsed++;
+        }
+        if (!core.isIdle()){
             r.running.push_back(snapshot(core.getProcess(), false));
         }
     }
 
-    //finished, in the order they were created
     for (const std::shared_ptr<Process>& p : allProcesses){
         if (p->isFinished() || p->isTerminated()){
             r.finished.push_back(snapshot(p, false));

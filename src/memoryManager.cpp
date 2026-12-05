@@ -37,7 +37,6 @@ MemoryManager::MemoryManager(const Config& cfg, std::string backing_store)
     : config(cfg),
       backing_store_(std::move(backing_store)),
       frames_(config.maxOverallMem / config.memPerFrame) {
-  //"PID <10> PAGE <5> PROCESS <16> DATA " is 56 characters, then 2 hex digits per byte, then '\n'
   line_len_ = 56 + config.memPerFrame * 2 + 1;
   header_len_ = std::string(BACKING_STORE_HEADER).size();
 
@@ -45,7 +44,6 @@ MemoryManager::MemoryManager(const Config& cfg, std::string backing_store)
 }
 
 void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t size) {
-  //screen -s / screen -c only need [64, 65536] and a power of 2; min/max-mem-per-proc is for scheduler-start
   if ((size & (size - 1)) != 0) {
     throw std::invalid_argument("invalid memory allocation");
   }
@@ -61,7 +59,7 @@ void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t s
 
   const std::size_t page_count = (size + config.memPerFrame - 1) / config.memPerFrame;
 
-  process.pages.assign(page_count, {});  //each page's bytes are made on its first page-in
+  process.pages.assign(page_count, {});
   process.resident.assign(page_count, false);
   process.swapped.assign(page_count, false);
   process.slot.assign(page_count, -1);
@@ -76,7 +74,6 @@ void MemoryManager::release(std::uint64_t id) {
     return;
   }
 
-  //its swapped-out pages leave the backing store
   for (long long slot : process->second.slot) {
     if (slot >= 0) {
       free_slot(static_cast<std::size_t>(slot));
@@ -252,9 +249,6 @@ void MemoryManager::ensure_resident(ProcessMemory& process, std::size_t page) {
     }
   }
 
-  //no free frame: FIFO victim, skipping frames of other processes that are on a core
-  //(the faulting process may evict its own older pages; the scheduler gives every process on a core
-  //at least one frame when it is assigned, so a victim is always found)
   if (frame_idx == frames_.size()) {
     for (auto it = fifo_.begin(); it != fifo_.end(); ++it) {
       const Frame& frame = frames_[*it];
@@ -281,7 +275,7 @@ void MemoryManager::ensure_resident(ProcessMemory& process, std::size_t page) {
   }
 
   if (process.pages[page].empty()) {
-    process.pages[page].assign(config.memPerFrame, 0);  //first touch: an all-zero page
+    process.pages[page].assign(config.memPerFrame, 0);
   }
 
   restore_page(process, page);
@@ -305,8 +299,6 @@ void MemoryManager::evict_frame(std::size_t index) {
   if (auto entry = processes_.find(*frame.process_id); entry != processes_.end()) {
     ProcessMemory& process = entry->second;
 
-    //page-out: write the page into a slot of the backing-store file
-    //(process.pages keeps a copy too, used only if the file is deleted or corrupted)
     const std::size_t slot = take_slot();
 
     process.slot[frame.page] = static_cast<long long>(slot);
@@ -321,10 +313,9 @@ void MemoryManager::evict_frame(std::size_t index) {
   frame.process_id.reset();
 }
 
-//page-in: read the page back from its slot in the backing-store file, then free the slot
 void MemoryManager::restore_page(ProcessMemory& process, std::size_t page) {
   if (!process.swapped[page]) {
-    return;  //never swapped out: first touch, the page is still all zeros
+    return;
   }
 
   const auto slot = static_cast<std::size_t>(process.slot[page]);
@@ -333,7 +324,6 @@ void MemoryManager::restore_page(ProcessMemory& process, std::size_t page) {
   if (read_slot(slot, process, page, bytes)) {
     process.pages[page] = std::move(bytes);
   }
-  //else: the file was deleted or edited into something unreadable, so keep the copy in process.pages
 
   free_slot(slot);
 
@@ -351,10 +341,8 @@ void MemoryManager::flush_backing_store() {
   last_flush_ = now;
 
   store_.clear();
-  store_.flush();  //so anyone opening the file sees the latest slots
+  store_.flush();
 
-  //deleted, truncated or overwritten while running (wrong size or header): recreate it from the copies in memory
-  //an edit to slot data that keeps the layout is left alone, and page-in reads the edited bytes
   std::error_code ec;
   const auto size = std::filesystem::file_size(backing_store_, ec);
 
@@ -371,7 +359,6 @@ void MemoryManager::open_backing_store() {
   store_.close();
   store_.clear();
 
-  //binary: '\n' stays one byte on Windows, so every line has the same length and slot offsets are exact
   store_.open(backing_store_, std::ios::in | std::ios::out | std::ios::trunc | std::ios::binary);
 
   store_ << BACKING_STORE_HEADER;
@@ -400,7 +387,7 @@ std::size_t MemoryManager::take_slot() {
     return slot;
   }
 
-  return slot_count_++;  //no free slot: append a new line at the end of the file
+  return slot_count_++;
 }
 
 void MemoryManager::free_slot(std::size_t slot) {
@@ -408,7 +395,6 @@ void MemoryManager::free_slot(std::size_t slot) {
   free_slots_.push_back(slot);
 }
 
-//one slot line: "PID 12         PAGE 3     PROCESS p01              DATA 0a00...\n", always line_len_ long
 void MemoryManager::write_slot(std::size_t slot, const ProcessMemory* process, std::size_t page) {
   static const char HEX[] = "0123456789abcdef";
 

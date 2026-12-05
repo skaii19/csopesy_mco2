@@ -20,9 +20,9 @@ struct ProcessMemory {
     std::vector<std::vector<std::uint8_t>> pages;
     std::vector<bool> resident;
     std::vector<bool> swapped;
-    std::vector<long long> slot;        //line in the backing-store file holding each swapped-out page, -1 if none
+    std::vector<long long> slot;
     std::size_t variable_count{};
-    bool on_core{};                     //its frames can't be taken by another process's page fault
+    bool on_core{};
 };
 
 struct Frame {
@@ -74,18 +74,14 @@ class MemoryManager {
 
         bool declare_variable(std::uint64_t process_id);
 
-        //the scheduler marks a process on/off a core; a page fault never takes a frame from another process on a core
         void set_on_core(std::uint64_t process_id, bool on_core);
 
-        //frames a process without any frame could get: free ones, or ones held by processes not on a core
         [[nodiscard]] std::size_t claimable_frames() const;
 
         [[nodiscard]] Statistics statistics() const;
 
         [[nodiscard]] std::string report() const;
 
-        //called every tick; every 100 ms it pushes buffered writes to csopesy-backing-store.txt,
-        //or recreates the file if someone deleted or truncated it
         void flush_backing_store();
 
     private:
@@ -99,24 +95,23 @@ class MemoryManager {
         std::uint64_t paged_in_{};
         std::uint64_t paged_out_{};
 
-        //backing store file: a header line, then fixed-length slot lines, one per swapped-out page
-        std::fstream store_;                    //kept open for the whole run
-        std::size_t header_len_{};              //bytes before slot 0
-        std::size_t line_len_{};                //every slot line is exactly this long, so slot n is at header_len_ + n * line_len_
-        std::size_t slot_count_{};              //slots in the file, used and free
-        std::vector<std::size_t> free_slots_;   //slots that can be reused
+        std::fstream store_;
+        std::size_t header_len_{};
+        std::size_t line_len_{};
+        std::size_t slot_count_{};
+        std::vector<std::size_t> free_slots_;
         std::chrono::steady_clock::time_point last_flush_{};
 
         void ensure_resident(ProcessMemory& process, std::size_t page);
 
         void evict_frame(std::size_t frame_index);
 
-        void open_backing_store();                                              //(re)creates the file with every used slot
+        void open_backing_store();
         std::size_t take_slot();
         void free_slot(std::size_t slot);
-        void write_slot(std::size_t slot, const ProcessMemory* process, std::size_t page);  //nullptr = mark free
+        void write_slot(std::size_t slot, const ProcessMemory* process, std::size_t page);
         bool read_slot(std::size_t slot, const ProcessMemory& process, std::size_t page,
-                       std::vector<std::uint8_t>& out);                                   //false if missing or corrupt
+                       std::vector<std::uint8_t>& out);
 
         void restore_page(ProcessMemory& process, std::size_t page);
 

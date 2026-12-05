@@ -30,12 +30,11 @@ struct ProcessInfo {
     uint32_t violationAddress = 0;
 };
 
-//everything vmstat prints, copied while locked
 struct VmStat {
-    Statistics memory;          //total/used/free bytes, pages paged in/out
-    uint64_t idleTicks = 0;     //summed over all cores: ticks a core had no process
-    uint64_t activeTicks = 0;   //ticks a core had a process (running an instruction or busy-waiting a delay)
-    uint64_t totalTicks = 0;    //idle + active = cores x elapsed ticks
+    Statistics memory;
+    uint64_t idleTicks = 0; 
+    uint64_t activeTicks = 0;
+    uint64_t totalTicks = 0;
 };
 
 //everything screen -ls / report-util print
@@ -63,9 +62,6 @@ class Scheduler {
         std::vector<std::shared_ptr<Process>> sleepList;
         std::thread worker; //bg thread
 
-        //re-read from memory every time, never a cached copy  
-        //like mutex but for just one variable; smth atomic cannot be interrupted midway
-        //without atomic, loop() might cache running=true and never see stop() change it
         std::atomic<bool> running{false}; 
 
         mutable std::mutex mtx;
@@ -86,7 +82,6 @@ class Scheduler {
         ProcessInfo snapshot(const std::shared_ptr<Process>& p, bool withLogs) const;
 
     public:
-        //explicit -> safety to avoid automatic conversion in C++ when param is 1
         explicit Scheduler (const Config& con);
         void addProcess(std::shared_ptr<Process> p);
         void tick();
@@ -96,19 +91,15 @@ class Scheduler {
         void stop();
         ~Scheduler();
 
-        //scheduler-start / scheduler-stop: turn batch generation on/off (the tick thread keeps running either way)
         void startGenerating();
         void stopGenerating();
         bool isGenerating() const;
 
-        //screen -s: makes a random process with this name, nullptr if the name is taken
-        //screen -c: pass the parsed instructions and they are used instead of random ones
         std::shared_ptr<Process> createProcess(const std::string& name, uint64_t mem,
                                                const std::vector<Instruction>* instructions = nullptr);
 
-        //copies of process data taken while locked, safe for the console to read afterwards
         bool getProcessInfo(const std::string& name, ProcessInfo& out) const; //false if no such name
         SystemReport getReport() const;
         VmStat getVmStat() const;
 
-};
+};

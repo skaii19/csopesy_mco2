@@ -18,6 +18,6 @@ struct Instruction {
     Operand operand2;
 
     // mco2
-    uint32_t address = 0;   //READ var addr / WRITE addr value (value goes in operand1)
-    std::string message;    //PRINT("message" + var): the text part; the var (if any) goes in operand1
+    uint32_t address = 0;
+    std::string message;
 };
