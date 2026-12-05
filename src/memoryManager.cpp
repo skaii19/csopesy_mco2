@@ -46,7 +46,7 @@ MemoryManager::MemoryManager(const Config& cfg, std::string backing_store)
 
 void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t size) {
   //screen -s / screen -c only need [64, 65536] and a power of 2; min/max-mem-per-proc is for scheduler-start
-  if (size < 64 || size > 65536 || (size & (size - 1)) != 0) {
+  if ((size & (size - 1)) != 0) {
     throw std::invalid_argument("invalid memory allocation");
   }
 
@@ -61,7 +61,7 @@ void MemoryManager::allocate(std::uint64_t id, std::string name, std::uint32_t s
 
   const std::size_t page_count = (size + config.memPerFrame - 1) / config.memPerFrame;
 
-  process.pages.assign(page_count, std::vector<std::uint8_t>(config.memPerFrame, 0));
+  process.pages.assign(page_count, {});  //each page's bytes are made on its first page-in
   process.resident.assign(page_count, false);
   process.swapped.assign(page_count, false);
   process.slot.assign(page_count, -1);
@@ -182,6 +182,26 @@ bool MemoryManager::declare_variable(std::uint64_t id) {
   return true;
 }
 
+void MemoryManager::set_on_core(std::uint64_t id, bool on_core) {
+  if (auto entry = processes_.find(id); entry != processes_.end()) {
+    entry->second.on_core = on_core;
+  }
+}
+
+std::size_t MemoryManager::claimable_frames() const {
+  std::size_t count = 0;
+
+  for (const Frame& frame : frames_) {
+    if (!frame.process_id) {
+      ++count;
+    } else if (auto owner = processes_.find(*frame.process_id); owner == processes_.end() || !owner->second.on_core) {
+      ++count;
+    }
+  }
+
+  return count;
+}
+
 Statistics MemoryManager::statistics() const {
   const auto used_frames = static_cast<std::size_t>(
     std::count_if(frames_.begin(), frames_.end(), [](const Frame& f) { return f.process_id.has_value(); }));
@@ -232,14 +252,22 @@ void MemoryManager::ensure_resident(ProcessMemory& process, std::size_t page) {
     }
   }
 
+  //no free frame: FIFO victim, skipping frames of other processes that are on a core
+  //(the faulting process may evict its own older pages; the scheduler gives every process on a core
+  //at least one frame when it is assigned, so a victim is always found)
   if (frame_idx == frames_.size()) {
-    while (!fifo_.empty()) {
-      const std::size_t candidate = fifo_.front();
+    for (auto it = fifo_.begin(); it != fifo_.end(); ++it) {
+      const Frame& frame = frames_[*it];
 
-      fifo_.pop_front();
+      if (!frame.process_id) {
+        continue;
+      }
 
-      if (frames_[candidate].process_id) {
-        frame_idx = candidate;
+      auto owner = processes_.find(*frame.process_id);
+
+      if (owner == processes_.end() || !owner->second.on_core || owner->first == process.process_id) {
+        frame_idx = *it;
+        fifo_.erase(it);
 
         break;
       }
@@ -250,6 +278,10 @@ void MemoryManager::ensure_resident(ProcessMemory& process, std::size_t page) {
     }
 
     evict_frame(frame_idx);
+  }
+
+  if (process.pages[page].empty()) {
+    process.pages[page].assign(config.memPerFrame, 0);  //first touch: an all-zero page
   }
 
   restore_page(process, page);

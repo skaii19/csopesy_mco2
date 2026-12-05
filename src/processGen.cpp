@@ -32,7 +32,14 @@ Operand ProcessGenerator::randomOperand(){
 Instruction ProcessGenerator::randomSimple(){
     Instruction ins;
 
-    switch (randBetween(0, 6)){
+    //SLEEP is rare and short (about 1 in 20, 1-10 ticks), so generated processes spend most of their time on a core
+    if (randBetween(0, 19) == 0){
+        ins.type = InstructionType::SLEEP;
+        ins.value = randBetween(1, 10);  //spec: X is uint8
+        return ins;
+    }
+
+    switch (randBetween(0, 5)){
         case 0:
             ins.type = InstructionType::PRINT;
             break;
@@ -54,15 +61,11 @@ Instruction ProcessGenerator::randomSimple(){
             ins.operand2 = randomOperand();
             break;
         case 4:
-            ins.type = InstructionType::SLEEP;
-            ins.value = randBetween(1, 255); //spec: X is uint8
-            break;
-        case 5:
             ins.type = InstructionType::READ;
             ins.target = randomVar();
             ins.address = randBetween(0, currentMem / 2 - 1) * 2;  //even address inside the process's memory
             break;
-        case 6:
+        case 5:
             ins.type = InstructionType::WRITE;
             ins.address = randBetween(0, currentMem / 2 - 1) * 2;
             ins.operand1 = randomOperand();
@@ -113,16 +116,18 @@ uint64_t ProcessGenerator::randomMemSize(){
     return 1ULL << randBetween(lo, hi);
 }
 
+//only picks the size and the instruction count; the instructions themselves are made by fillInstructions
+//a few at a time while the process is on a core, so the thousands of waiting processes take almost no memory
 std::shared_ptr<Process> ProcessGenerator::generate(const std::string& name, uint64_t id, uint64_t memSize){
     auto p = std::make_shared<Process>(name, id);
 
-    currentMem = memSize ? memSize : randomMemSize();  //READ/WRITE addresses are generated inside this size
-    p->setMemory(currentMem);
-
-    uint64_t total = randBetween(config.minIns, config.maxIns);
-    for (const Instruction& ins : generateBlock(total, 0)){
-        p->addInstruction(ins);
-    }
+    p->setMemory(memSize ? memSize : randomMemSize());
+    p->setTotalLines(randBetween(config.minIns, config.maxIns));
 
     return p;
+}
+
+void ProcessGenerator::fillInstructions(Process& p){
+    currentMem = p.getMemorySize();  //READ/WRITE addresses are generated inside this size
+    p.setInstructions(generateBlock(std::min(p.getTotalLines() - p.getCurrentLine(), CHUNK), 0));
 }

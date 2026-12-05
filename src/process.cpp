@@ -21,6 +21,10 @@ uint16_t Process::getSleepTicks() const { return sleep_ticks; }
 std::string Process::getCreationTime() const { return timestamp; }
 int Process::getCoreID() const { return coreID; }
 uint64_t Process::getDelayLeft () const { return delay_left; }
+uint64_t Process::getTotalLines() const { return total_lines ? total_lines : instruction_list.size(); }
+bool Process::needsInstructions() const {
+    return total_lines && current_line < total_lines && current_line - chunk_start >= instruction_list.size();
+}
 
 uint64_t Process::getMemorySize() const { return memSize; }
 std::string Process::getViolationTime() const { return violationTime; }
@@ -32,9 +36,22 @@ void Process::setPages(int p){ pagesRequired = p; }
 void Process::setMemory(int m){ memSize = m; }
 void Process::setCoreID(int id) { coreID = id; }
 void Process::setDelayLeft (uint64_t d) { delay_left = d; }
+void Process::setTotalLines(uint64_t n) { total_lines = n; }
 
 //others
 void Process::addInstruction(const Instruction& instruction) { instruction_list.push_back(instruction); }
+
+void Process::setInstructions(std::vector<Instruction> next){
+    instruction_list = std::move(next);
+    chunk_start = current_line;
+}
+
+void Process::dropInstructions(){
+    if (total_lines){
+        std::vector<Instruction>().swap(instruction_list);  //frees the memory, unlike clear()
+        chunk_start = current_line;
+    }
+}
 bool Process::isFinished() const{ return state == State::FINISHED; }
 bool Process::isTerminated() const{ return state == State::TERMINATED; }
 bool Process::isSleeping() const{ return state == State::SLEEPING; }
@@ -73,12 +90,12 @@ bool Process::ensureVar(const std::string& varName, MemoryManager* mem){
 
 void Process::executeNext(MemoryManager* mem){
 
-    if (current_line >= instruction_list.size()){
+    if (current_line >= getTotalLines() || current_line - chunk_start >= instruction_list.size()){
         state = State::FINISHED; //for processes with 0 instructions, or just woke up form SLEEPING
         return;
     }
 
-    const Instruction& ins = instruction_list[current_line];
+    const Instruction& ins = instruction_list[current_line - chunk_start];
 
     try {
         switch(ins.type){
@@ -166,7 +183,7 @@ void Process::executeNext(MemoryManager* mem){
     //next instruction
     current_line++;
     
-    if (current_line >= instruction_list.size() && state != State::SLEEPING){
+    if (current_line >= getTotalLines() && state != State::SLEEPING){
         state = State::FINISHED;
     }
 
@@ -178,7 +195,7 @@ void Process::decrementSleep(){
 }
 
 bool Process::hasInsLeft() const{
-    return current_line < instruction_list.size();
+    return current_line < getTotalLines();
 }
 
 void Process::decrementDelay(){

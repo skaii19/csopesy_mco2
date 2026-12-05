@@ -220,7 +220,6 @@ void Console::printProcessSmi(const ProcessInfo& info) const {
     }
 }
 
-//main-menu process-smi: summary like nvidia-smi (spec mockup p. 4), memory in bytes
 std::string Console::buildProcessSmi() const {
     SystemReport r = scheduler->getReport();
     std::ostringstream out;
@@ -275,7 +274,10 @@ bool Console::screenLoop(const std::string& name){
             return true;
         }
 
-        //inside a screen, process-smi shows this process's info and logs (same as MO1)
+        else if (command == "screen -ls"){
+            std::cout << buildReport() << "\n";
+        }
+
         else if (command == "process-smi"){
             if (scheduler->getProcessInfo(name, info)){
                 printProcessSmi(info);
@@ -319,7 +321,6 @@ std::string Console::buildReport() const {
     return out.str();
 }
 
-//vmstat: like Linux "vmstat -s", one right-aligned number per line
 std::string Console::buildVmstat() const {
     VmStat v = scheduler->getVmStat();
     std::ostringstream out;
@@ -352,8 +353,7 @@ void Console::run(){
         std::cout << "root:\\> ";
 
         if (!std::getline(std::cin, command)) {
-            break;          // exit loop when no more input, same as "exit"
-                            //if input is from file/piped or user inputs Ctrl+Z then Enter (for Windows)
+            break;          // exit loop when no more input
         }
 
         trim(command);

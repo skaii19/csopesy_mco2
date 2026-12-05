@@ -24,20 +24,47 @@ void Scheduler::addUnlocked(std::shared_ptr<Process> p){
     byName[p->getName()] = p;
 }
 
+//assign ready processes to idle cores, in queue order
+//spec: page faults are handled only once a process is assigned a CPU worker.
+//A page fault never takes a frame from another process on a core, so every process on a core keeps at least
+//one frame: one with no frame gets its symbol table page as soon as it is assigned. If no frame is free or
+//held by a process off a core, it waits at the front of the ready queue and the core stays idle
+//(CPU < 100% when memory is too small for every process).
+void Scheduler::fillCores(){
+
+    for (CPUCore& core : cores){
+        if (!core.isIdle() || readyQueue.empty()){
+            continue;
+        }
+
+        std::shared_ptr<Process> p = readyQueue.front();
+
+        if (memory->resident_pages(p->getID()) == 0){
+            if (memory->claimable_frames() == 0){
+                break;  //no frame for it: it waits, and so does everything behind it
+            }
+            memory->touch_symbol_table(p->getID());  //page fault on assignment
+        }
+
+        readyQueue.pop_front();
+        core.assign(p);
+        memory->set_on_core(p->getID(), true);
+    }
+}
+
 void Scheduler::tick(){
 
     //assign cores if idle
-    for (CPUCore& core : cores){
-        if(core.isIdle() && !readyQueue.empty()){
-            core.assign(readyQueue.front());
-            readyQueue.pop_front();
-        }
-    }
+    fillCores();
 
     //run each core
     for (CPUCore& core : cores){
         if (core.isIdle()) idleTicks++;   //vmstat: a core with no process this tick
         else activeTicks++;               //running an instruction or busy-waiting its delay
+
+        if (!core.isIdle() && core.getProcess()->needsInstructions()){
+            generator.fillInstructions(*core.getProcess());   //generated processes get their instructions as they run
+        }
 
         core.tick(config.delayPerExec, memory.get());
     }
@@ -82,23 +109,22 @@ void Scheduler::tick(){
 
         else if (core.getProcess()->isSleeping()){
             std::shared_ptr<Process> p = core.release();
+            memory->set_on_core(p->getID(), false);   //off a core: its frames can be taken by page faults
+            p->dropInstructions();                    //waiting processes keep no instruction list
             sleepList.push_back(p);
         }
-            
+
         else if (config.scheduler == "rr" && core.getTicksUsed() >= config.quantumCycles){
            std::shared_ptr<Process> p = core.release();
+            memory->set_on_core(p->getID(), false);
+            p->dropInstructions();
             p->setState(State::READY);
             readyQueue.push_back(p);
         }
     }
-    
+
      // Re-fill cores immediately after release
-    for (CPUCore& core : cores) {
-        if (core.isIdle() && !readyQueue.empty()) {
-            core.assign(readyQueue.front());
-            readyQueue.pop_front();
-        }
-    }
+    fillCores();
     
     cpuTicks++;
 
@@ -234,7 +260,7 @@ ProcessInfo Scheduler::snapshot(const std::shared_ptr<Process>& p, bool withLogs
     info.creationTime = p->getCreationTime();
     if (withLogs) info.logs = p->getLogs();  //copies the vector
     info.currentLine = p->getCurrentLine();
-    info.totalLines = p->getInsList().size();
+    info.totalLines = p->getTotalLines();
     info.coreID = p->getCoreID();
     info.finished = p->isFinished();
     info.terminated = p->isTerminated();

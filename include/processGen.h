@@ -25,10 +25,14 @@ class ProcessGenerator {
         static constexpr int MAX_FOR_DEPTH = 3;   //spec: for loops can be nested up to 3 times
         static constexpr uint64_t MAX_REPEATS = 5;  //max times a FOR repeats its body
         static constexpr uint64_t MAX_BODY = 5;   //max instructions directly inside one FOR body (before expansion)
+        static constexpr uint64_t CHUNK = 50;     //instructions made at a time for a running process
 
         explicit ProcessGenerator(const Config& con);  //random seed, different every run
 
-        //makes a process with a random instruction list, length between min-ins and max-ins (after FOR expansion)
+        //makes a process whose instruction count is between min-ins and max-ins (after FOR expansion)
         //memSize: the process's memory size (screen -s); 0 = random between min/max-mem-per-proc (scheduler-start)
         std::shared_ptr<Process> generate(const std::string& name, uint64_t id, uint64_t memSize = 0);
+
+        //makes the next (up to CHUNK) random instructions of a generated process; called while it is on a core
+        void fillInstructions(Process& p);
 };

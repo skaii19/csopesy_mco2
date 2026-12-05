@@ -23,6 +23,8 @@ class Process{
         std::string timestamp;
         int coreID = -1;  //no assigned core by default
         uint64_t delay_left = 0;
+        uint64_t total_lines = 0;   //generated process: its instruction count (0 = screen -c, the list is everything)
+        uint64_t chunk_start = 0;   //generated process: line number of instruction_list[0], which holds the next few lines
 
         // mco2
         uint64_t pagesRequired = 0;
@@ -49,6 +51,8 @@ class Process{
         std::string getCreationTime() const;
         int getCoreID() const;
         uint64_t getDelayLeft () const;
+        uint64_t getTotalLines() const;
+        bool needsInstructions() const;   //generated process that has run out of made instructions but isn't done
 
         // mco2
         uint64_t getMemorySize() const;
@@ -61,9 +65,12 @@ class Process{
         void setMemory(int m);
         void setCoreID(int id);
         void setDelayLeft (uint64_t d);
+        void setTotalLines(uint64_t n);
 
         //others
         void addInstruction(const Instruction& instruction);
+        void setInstructions(std::vector<Instruction> next);  //generated process: the next lines, from current_line on
+        void dropInstructions();    //generated process leaving a core: forget the lines not run yet (made again later)
         void executeNext(MemoryManager* mem = nullptr);
         bool isFinished() const;
         bool isTerminated() const;

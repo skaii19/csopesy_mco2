@@ -22,6 +22,7 @@ struct ProcessMemory {
     std::vector<bool> swapped;
     std::vector<long long> slot;        //line in the backing-store file holding each swapped-out page, -1 if none
     std::size_t variable_count{};
+    bool on_core{};                     //its frames can't be taken by another process's page fault
 };
 
 struct Frame {
@@ -72,6 +73,12 @@ class MemoryManager {
         [[nodiscard]] std::size_t variable_count(std::uint64_t process_id) const;
 
         bool declare_variable(std::uint64_t process_id);
+
+        //the scheduler marks a process on/off a core; a page fault never takes a frame from another process on a core
+        void set_on_core(std::uint64_t process_id, bool on_core);
+
+        //frames a process without any frame could get: free ones, or ones held by processes not on a core
+        [[nodiscard]] std::size_t claimable_frames() const;
 
         [[nodiscard]] Statistics statistics() const;
 

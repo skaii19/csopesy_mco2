@@ -82,6 +82,7 @@ class Scheduler {
         //these assume mtx is ALREADY locked by the caller (std::mutex can't be locked twice by the same thread)
         void addUnlocked(std::shared_ptr<Process> p);
         void generateUnlocked();
+        void fillCores();   //ready queue -> idle cores, only while memory has a frame for the process
         ProcessInfo snapshot(const std::shared_ptr<Process>& p, bool withLogs) const;
 
     public:

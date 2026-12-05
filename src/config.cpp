@@ -24,6 +24,10 @@ bool Config::load(const std::string& path, std::string& error){
 
     //read per line, separate into keys and values
     while (std::getline(file, line)){
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0){
+            line.erase(0, 3);
+        }
+
         std::istringstream iss(line);
         std::string key, value;
         iss >> key >> value;
@@ -187,16 +191,21 @@ bool Config::load(const std::string& path, std::string& error){
 
         //all memory values: [64, 65536] and a power of 2
         auto checkMem = [&](const std::string& key, uint64_t v){
-            if (v < 64 || v > 65536 || (v & (v - 1)) != 0) {
-                error += key + " must be a power of 2 between 64 and 65536 (inclusive) or key is missing\n";
+            if ((v & (v - 1)) != 0) {
+                error += key + " must be a power of 2\n";
                 isValid = false;
             }
         };
 
         checkMem("max-overall-mem", maxOverallMem);
-        checkMem("mem-per-frame", memPerFrame);
-        checkMem("min-mem-per-proc", minMemPerProc);
-        checkMem("max-mem-per-proc", maxMemPerProc);
+        checkMem("minMemPerProc", minMemPerProc);
+        checkMem("maxMemPerProc", maxMemPerProc);
+        checkMem("memPerFrame", memPerFrame);
+
+        if (maxOverallMem < 64 || maxOverallMem > 65536) {
+            error += "Invalid memory";
+            isValid = false;
+        }
 
         if (minMemPerProc > maxMemPerProc){
             error += "min-mem-per-proc must be less than or equal to max-mem-per-proc\n";
@@ -212,4 +221,4 @@ bool Config::load(const std::string& path, std::string& error){
 
     return isValid;
 
-}
+}
